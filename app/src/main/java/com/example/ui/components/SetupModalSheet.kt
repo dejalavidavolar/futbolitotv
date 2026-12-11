@@ -26,8 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -39,8 +37,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -147,7 +143,6 @@ fun SetupModalSheet(
     onToggleWatermark: (Boolean) -> Unit,
     onUpdateWatermarkSize: (Float) -> Unit,
     onUpdateWatermarkOffset: (Float, Float) -> Unit,
-    onResetWatermarkPosition: () -> Unit,
     onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
     onClearWatermarkLogo: () -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
@@ -303,7 +298,6 @@ fun SetupModalSheet(
                         onToggleWatermark = onToggleWatermark,
                         onUpdateWatermarkSize = onUpdateWatermarkSize,
                         onUpdateWatermarkOffset = onUpdateWatermarkOffset,
-                        onResetWatermarkPosition = onResetWatermarkPosition,
                         onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
                         onClearWatermarkLogo = onClearWatermarkLogo,
                         onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
@@ -576,7 +570,6 @@ private fun GraphicsSetupTab(
     onToggleWatermark: (Boolean) -> Unit,
     onUpdateWatermarkSize: (Float) -> Unit,
     onUpdateWatermarkOffset: (Float, Float) -> Unit,
-    onResetWatermarkPosition: () -> Unit,
     onPickWatermarkLogo: () -> Unit,
     onClearWatermarkLogo: () -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
@@ -804,110 +797,6 @@ private fun GraphicsSetupTab(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("watermark_pos_y_slider"),
                     )
-
-                    // Compact directional nudge pad + reset position button
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = ObsidianBlack,
-                                border = BorderStroke(1.dp, SlateOutline),
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onUpdateWatermarkOffset(
-                                            (state.overlay.watermarkOffsetX - 0.05f).coerceIn(0f, 1f),
-                                            state.overlay.watermarkOffsetY,
-                                        )
-                                    },
-                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_left"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = "Mover izquierda",
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = ObsidianBlack,
-                                border = BorderStroke(1.dp, SlateOutline),
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onUpdateWatermarkOffset(
-                                            state.overlay.watermarkOffsetX,
-                                            (state.overlay.watermarkOffsetY - 0.05f).coerceIn(0f, 1f),
-                                        )
-                                    },
-                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_up"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowUp,
-                                        contentDescription = "Mover arriba",
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = ObsidianBlack,
-                                border = BorderStroke(1.dp, SlateOutline),
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onUpdateWatermarkOffset(
-                                            state.overlay.watermarkOffsetX,
-                                            (state.overlay.watermarkOffsetY + 0.05f).coerceIn(0f, 1f),
-                                        )
-                                    },
-                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_down"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = "Mover abajo",
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = ObsidianBlack,
-                                border = BorderStroke(1.dp, SlateOutline),
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onUpdateWatermarkOffset(
-                                            (state.overlay.watermarkOffsetX + 0.05f).coerceIn(0f, 1f),
-                                            state.overlay.watermarkOffsetY,
-                                        )
-                                    },
-                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_right"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Mover derecha",
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onResetWatermarkPosition,
-                            border = BorderStroke(1.dp, SlateOutline),
-                            modifier = Modifier.height(44.dp).testTag("watermark_reset_pos_button"),
-                        ) {
-                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_reset_position))
-                        }
-                    }
                 }
             }
         }

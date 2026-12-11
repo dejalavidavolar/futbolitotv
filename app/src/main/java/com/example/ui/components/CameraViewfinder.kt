@@ -3,15 +3,16 @@ package com.example.ui.components
 import android.hardware.camera2.CaptureRequest
 import android.util.Log
 import android.util.Range
+import android.util.Size
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -42,24 +43,26 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import java.util.concurrent.Executors
+import com.example.model.VideoProfile
 
 /**
  * Full-bleed hardware CameraX viewfinder locked to the main rear camera,
  * using PERFORMANCE SurfaceView mode for battery efficiency, smooth interpolated zoom,
- * 30fps/60fps target capture support, and lightweight preview replay buffering
- * (never exceeding 2 CameraX surfaces so mid-range Camera2 LIMITED devices stay 100% stable).
+ * 30fps/60fps target capture support, and native-resolution hardware H.264 instant replay
+ * recording matching the selected VideoProfile (never exceeding 2 CameraX surfaces).
  */
 @OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun CameraViewfinder(
     hasCameraPermission: Boolean,
     zoomRatio: Float,
-    targetFps: Int,
+    videoProfile: VideoProfile,
     isStreamingActive: Boolean,
     enablePreviewReplayBuffer: Boolean,
     encoderSurfaceProvider: Preview.SurfaceProvider,
-    onPreviewReplayFrame: (ImageProxy) -> Unit,
+    previewReplaySurfaceProvider: Preview.SurfaceProvider,
+    onStartPreviewReplay: (VideoProfile) -> Unit,
+    onStopPreviewReplay: () -> Unit,
     onTapScreen: () -> Unit,
     onPinchZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -69,13 +72,6 @@ fun CameraViewfinder(
     var cameraUnavailable by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var gestureZoom by remember { mutableFloatStateOf(zoomRatio) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            analysisExecutor.shutdownNow()
-        }
-    }
 
     val smoothZoom by animateFloatAsState(
         targetValue = zoomRatio,
@@ -129,7 +125,7 @@ fun CameraViewfinder(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            DisposableEffect(lifecycleOwner, isStreamingActive, targetFps, enablePreviewReplayBuffer) {
+            DisposableEffect(lifecycleOwner, isStreamingActive, videoProfile, enablePreviewReplayBuffer) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
                 var provider: ProcessCameraProvider? = null
@@ -148,7 +144,16 @@ fun CameraViewfinder(
                             return@addListener
                         }
 
-                        val fpsRange = if (targetFps >= 60) Range(30, 60) else Range(30, 30)
+                        val fpsRange = if (videoProfile.fps >= 60) Range(30, 60) else Range(30, 30)
+                        val profileResolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(videoProfile.width, videoProfile.height),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build()
+
                         val displayBuilder = Preview.Builder().also { builder ->
                             runCatching {
                                 Camera2Interop.Extender(builder)
@@ -162,13 +167,16 @@ fun CameraViewfinder(
                         provider?.unbindAll()
                         boundCamera = when {
                             isStreamingActive -> {
-                                // Live stream uses 2 surfaces: displayPreview + hardware encoderPreview (H.264 buffer records replay)
-                                val encoderBuilder = Preview.Builder().also { builder ->
-                                    runCatching {
-                                        Camera2Interop.Extender(builder)
-                                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                                // Release preview-only replay encoder so live RTMP encoder owns hardware H.264 pipeline
+                                onStopPreviewReplay()
+                                val encoderBuilder = Preview.Builder()
+                                    .setResolutionSelector(profileResolutionSelector)
+                                    .also { builder ->
+                                        runCatching {
+                                            Camera2Interop.Extender(builder)
+                                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                                        }
                                     }
-                                }
                                 val encoderPreview = encoderBuilder.build().apply {
                                     surfaceProvider = encoderSurfaceProvider
                                 }
@@ -180,27 +188,28 @@ fun CameraViewfinder(
                                 )
                             }
                             enablePreviewReplayBuffer -> {
-                                // Offline preview mode uses 2 surfaces: displayPreview + lightweight ImageAnalysis replay buffer
-                                val analysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                    .apply {
-                                        setAnalyzer(analysisExecutor) { imageProxy ->
-                                            try {
-                                                onPreviewReplayFrame(imageProxy)
-                                            } finally {
-                                                imageProxy.close()
-                                            }
+                                // Native HD/FHD hardware H.264 instant replay buffer matching selected VideoProfile
+                                onStartPreviewReplay(videoProfile)
+                                val replayBuilder = Preview.Builder()
+                                    .setResolutionSelector(profileResolutionSelector)
+                                    .also { builder ->
+                                        runCatching {
+                                            Camera2Interop.Extender(builder)
+                                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                                         }
                                     }
+                                val replayPreview = replayBuilder.build().apply {
+                                    surfaceProvider = previewReplaySurfaceProvider
+                                }
                                 provider?.bindToLifecycle(
                                     lifecycleOwner,
                                     availableSelector,
                                     displayPreview,
-                                    analysis,
+                                    replayPreview,
                                 )
                             }
                             else -> {
+                                onStopPreviewReplay()
                                 provider?.bindToLifecycle(
                                     lifecycleOwner,
                                     availableSelector,
@@ -220,6 +229,7 @@ fun CameraViewfinder(
 
                 onDispose {
                     runCatching { provider?.unbindAll() }
+                    onStopPreviewReplay()
                     boundCamera = null
                 }
             }

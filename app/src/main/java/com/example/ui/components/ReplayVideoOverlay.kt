@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.view.Surface
@@ -29,7 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Full-bleed hardware replay video player layered cleanly over CameraViewfinder
+ * Full-bleed native-HD hardware replay video player layered cleanly over CameraViewfinder
  * and beneath BroadcastOverlayLayer whenever a 10-15s goal replay is active.
  */
 @Composable
@@ -56,6 +57,33 @@ fun ReplayVideoOverlay(
             )
         }
     }
+}
+
+/**
+ * Applies a center-crop Matrix transform to [textureView] so the recorded 16:9 HD/FHD
+ * video fills the screen identically to CameraX's FILL_CENTER PreviewView with zero stretching.
+ */
+private fun applyCenterCropTransform(
+    textureView: TextureView,
+    viewWidth: Int,
+    viewHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+) {
+    if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+    val viewRatio = viewWidth.toFloat() / viewHeight.toFloat()
+    val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
+    var scaleX = 1f
+    var scaleY = 1f
+    if (videoRatio > viewRatio) {
+        scaleX = videoRatio / viewRatio
+    } else {
+        scaleY = viewRatio / videoRatio
+    }
+    val matrix = Matrix().apply {
+        setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    }
+    textureView.setTransform(matrix)
 }
 
 @Composable
@@ -85,6 +113,9 @@ private fun Mp4ReplayPlayerView(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    var lastVideoW = 0
+                    var lastVideoH = 0
+                    val selfView = this
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                             val surface = Surface(st)
@@ -93,12 +124,20 @@ private fun Mp4ReplayPlayerView(
                                     setDataSource(filePath)
                                     setVolume(0f, 0f)
                                     setSurface(surface)
+                                    setOnVideoSizeChangedListener { _, vw, vh ->
+                                        lastVideoW = vw
+                                        lastVideoH = vh
+                                        applyCenterCropTransform(selfView, selfView.width, selfView.height, vw, vh)
+                                    }
                                     setOnCompletionListener { onFinished() }
                                     setOnErrorListener { _, _, _ ->
                                         onFinished()
                                         true
                                     }
                                     prepare()
+                                    lastVideoW = videoWidth
+                                    lastVideoH = videoHeight
+                                    applyCenterCropTransform(selfView, width, height, videoWidth, videoHeight)
                                     start()
                                 }
                                 mediaPlayer = mp
@@ -108,7 +147,10 @@ private fun Mp4ReplayPlayerView(
                             }
                         }
 
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                            applyCenterCropTransform(selfView, width, height, lastVideoW, lastVideoH)
+                        }
+
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             mediaPlayer?.let { mp ->
                                 runCatching { if (mp.isPlaying) mp.stop() }

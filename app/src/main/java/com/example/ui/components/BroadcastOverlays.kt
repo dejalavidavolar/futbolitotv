@@ -115,7 +115,7 @@ fun BroadcastOverlayLayer(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Safe-inset broadcast HUD elements (scoreboard, movable watermark, match intro)
+        // Safe-inset broadcast HUD elements (scoreboard + centered match intro)
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxSize()
@@ -135,8 +135,26 @@ fun BroadcastOverlayLayer(
                 }
             }
 
-            // 2. Movable & Resizable Transparent Icon-Only Channel Watermark (zero background, zero text)
-            if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
+            // 2. Exact UEFA Champions League 5-Second Match-Start Intro Overlay (centered)
+            match.activeMatchIntro?.let { intro ->
+                ChampionsMatchIntroOverlay(
+                    intro = intro,
+                    home = match.home,
+                    away = match.away,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .testTag("ucl_match_intro_overlay"),
+                )
+            }
+        }
+
+        // 3. Full-range Movable & Resizable Transparent Icon-Only Channel Watermark (reaches top/bottom edges)
+        if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
                 val iconSize = overlay.watermarkSizeDp.coerceIn(24f, 96f).dp
                 val availW = (maxWidth - iconSize).coerceAtLeast(0.dp)
                 val availH = (maxHeight - iconSize).coerceAtLeast(0.dp)
@@ -150,18 +168,6 @@ fun BroadcastOverlayLayer(
                         .align(Alignment.TopStart)
                         .offset(x = offsetX, y = offsetY)
                         .testTag("watermark_overlay"),
-                )
-            }
-
-            // 3. Exact UEFA Champions League 5-Second Match-Start Intro Overlay (centered)
-            match.activeMatchIntro?.let { intro ->
-                ChampionsMatchIntroOverlay(
-                    intro = intro,
-                    home = match.home,
-                    away = match.away,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .testTag("ucl_match_intro_overlay"),
                 )
             }
         }
@@ -191,220 +197,8 @@ fun BroadcastOverlayLayer(
     }
 }
 
-/**
- * Flush bottom-right pure white "REPETICIÓN" broadcast tag styled identically
- * to the Champions League scoreboard clock box & graphics typography.
- */
-@Composable
-private fun ReplayCornerBadge(modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        // Ultra-thin signature magenta -> blue -> cyan broadcast top hairline
-        Box(
-            modifier = Modifier
-                .width(126.dp)
-                .height(2.5.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(UclWipeMagenta, UclWipeViolet, UclWipeBlue, UclWipeCyan),
-                    ),
-                ),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .height(30.dp)
-                .background(Color.White),
-        ) {
-            // Left Champions League cobalt blue vertical edge bar
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(UclStarballBlue),
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .padding(horizontal = 14.dp)
-                    .fillMaxHeight(),
-            ) {
-                Text(
-                    text = stringResource(R.string.badge_replay),
-                    color = Color(0xFF0A0A0A),
-                    style = TextStyle(
-                        fontFamily = StudioSansFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
-                        letterSpacing = 1.4.sp,
-                    ),
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
+// ReplayCornerBadge & ChampionsReplayTransitionOverlay are implemented in ChampionsReplayGraphics.kt
 
-/**
- * Official 2024–2027 UEFA Champions League "Kick of Light" Replay Transition Wipe:
- * Diagonal cobalt-navy star-faceted prism blades sweep swiftly across the full frame
- * while the glossy 3D crystal Glass Starball zooms & rotates at center with luminous
- * cyan, electric-blue, and magenta-violet light-refraction streaks masking the live/replay cut.
- */
-@Composable
-fun ChampionsReplayTransitionOverlay(
-    event: ReplayTransitionEvent,
-    modifier: Modifier = Modifier,
-) {
-    val progress = remember(event.id) { Animatable(0f) }
-
-    LaunchedEffect(event.id) {
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = event.durationMs.toInt().coerceAtLeast(600),
-                easing = FastOutSlowInEasing,
-            ),
-        )
-    }
-
-    val p = progress.value
-    if (p <= 0.005f || p >= 0.995f) return
-
-    // Peak envelope: 0 -> 1 at midpoint (0.50) -> 0 at end
-    val peak = sin(p * PI).toFloat().coerceIn(0f, 1f)
-    // Solid full-frame cover right across the cut window (0.36..0.64)
-    val coverAlpha = when {
-        p < 0.36f -> (p / 0.36f).coerceIn(0f, 1f)
-        p <= 0.64f -> 1f
-        else -> ((1f - p) / 0.36f).coerceIn(0f, 1f)
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxSize()
-            .clipToBounds(),
-    ) {
-        // 1. Diagonal Sweeping Cobalt-Navy Prism Wipe Blades + Luminous Refraction Streaks
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val slant = w * 0.28f
-
-            // Primary diagonal royal-blue Champions wipe sheet sweeping across full screen
-            val leadX = if (p <= 0.50f) {
-                (p / 0.50f) * (w + slant * 2f) - slant
-            } else {
-                w + slant * 2f
-            }
-            val trailX = if (p <= 0.50f) {
-                -slant * 2f
-            } else {
-                ((p - 0.50f) / 0.50f) * (w + slant * 2f) - slant
-            }
-
-            val bladePath = Path().apply {
-                moveTo(trailX, 0f)
-                lineTo(leadX, 0f)
-                lineTo(leadX - slant, h)
-                lineTo(trailX - slant, h)
-                close()
-            }
-
-            drawPath(
-                path = bladePath,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        UclDeepNavy,
-                        UclStarballBlue,
-                        UclRoyalEdge,
-                        UclDeepNavy,
-                    ),
-                    start = Offset(trailX, 0f),
-                    end = Offset(leadX, h),
-                ),
-                alpha = (coverAlpha * 0.98f).coerceIn(0f, 1f),
-            )
-
-            // Secondary glossy prism highlight ribbon along the leading & trailing slant edges
-            val accentEdgeX = if (p <= 0.50f) leadX else trailX
-            val ribbonW = w * 0.14f
-            val ribbonPath = Path().apply {
-                moveTo(accentEdgeX - ribbonW, 0f)
-                lineTo(accentEdgeX + ribbonW * 0.25f, 0f)
-                lineTo(accentEdgeX - slant + ribbonW * 0.25f, h)
-                lineTo(accentEdgeX - slant - ribbonW, h)
-                close()
-            }
-            drawPath(
-                path = ribbonPath,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        UclWipeMagenta.copy(alpha = 0.85f * peak),
-                        Color.White.copy(alpha = 0.90f * peak),
-                        UclWipeCyan.copy(alpha = 0.85f * peak),
-                        Color.Transparent,
-                    ),
-                    start = Offset(accentEdgeX - ribbonW, h * 0.5f),
-                    end = Offset(accentEdgeX + ribbonW * 0.25f, h * 0.5f),
-                ),
-            )
-
-            // Radiating "Kick of Light" horizontal refraction beams behind the Glass Starball
-            if (peak > 0.08f) {
-                val beamY = h * 0.50f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.45f * peak),
-                            UclWipeCyan.copy(alpha = 0.42f * peak),
-                            UclWipeMagenta.copy(alpha = 0.24f * peak),
-                            Color.Transparent,
-                        ),
-                        center = Offset(w * 0.50f, beamY),
-                        radius = h * 0.65f,
-                    ),
-                    radius = h * 0.65f,
-                    center = Offset(w * 0.50f, beamY),
-                )
-
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            UclWipeMagenta.copy(alpha = 0.65f * peak),
-                            Color.White.copy(alpha = 0.92f * peak),
-                            UclWipeCyan.copy(alpha = 0.70f * peak),
-                            Color.Transparent,
-                        ),
-                    ),
-                    start = Offset(0f, beamY),
-                    end = Offset(w, beamY),
-                    strokeWidth = h * 0.018f,
-                )
-            }
-        }
-
-        // 2. Official 3D Crystal Glass Prism Starball zooming & rotating cleanly across the cut
-        val starScale = 0.62f + 0.62f * p
-        val starRotation = -22f + 36f * p
-        Image(
-            painter = painterResource(id = R.drawable.ic_ucl_prism_starball),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxHeight(0.62f)
-                .graphicsLayer {
-                    alpha = peak
-                    scaleX = starScale
-                    scaleY = starScale
-                    rotationZ = starRotation
-                },
-        )
-    }
-}
 
 /**
  * Exact UEFA Champions League Match-Start Card Overlay matching the reference broadcast graphic.

@@ -321,11 +321,13 @@ fun StudioScreen(
         CameraViewfinder(
             hasCameraPermission = hasCameraPermission,
             zoomRatio = state.zoomRatio,
-            targetFps = state.streamSettings.videoProfile.fps,
+            videoProfile = state.streamSettings.videoProfile,
             isStreamingActive = isStreamingActive,
             enablePreviewReplayBuffer = state.overlay.goalReplayEnabled,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
-            onPreviewReplayFrame = { frame -> viewModel.onPreviewReplayFrame(frame) },
+            previewReplaySurfaceProvider = viewModel.previewReplayRecorder.surfaceProvider,
+            onStartPreviewReplay = { profile -> viewModel.startPreviewReplayRecorder(profile) },
+            onStopPreviewReplay = { viewModel.stopPreviewReplayRecorder() },
             onTapScreen = { viewModel.toggleHudVisibility() },
             onPinchZoom = { viewModel.setZoomRatio(it) },
         )
@@ -450,7 +452,6 @@ fun StudioScreen(
             onToggleWatermark = { show -> viewModel.updateOverlay { it.copy(showWatermark = show) } },
             onUpdateWatermarkSize = { sizeDp -> viewModel.updateWatermarkSize(sizeDp) },
             onUpdateWatermarkOffset = { ox, oy -> viewModel.updateWatermarkOffset(ox, oy) },
-            onResetWatermarkPosition = { viewModel.resetWatermarkPosition() },
             onPickWatermarkLogo = { uri -> viewModel.persistPickedWatermarkLogo(uri) },
             onClearWatermarkLogo = { viewModel.clearWatermarkLogo() },
             onToggleGoalReplayEnabled = { enabled -> viewModel.toggleGoalReplayEnabled(enabled) },

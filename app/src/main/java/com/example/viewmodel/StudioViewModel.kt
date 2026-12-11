@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GoalAudioPlayer
@@ -25,7 +24,7 @@ import com.example.model.VideoProfile
 import com.example.model.YouTubeAccountState
 import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
-import com.example.streaming.PreviewFrameRingBuffer
+import com.example.streaming.LocalPreviewReplayRecorder
 import com.example.youtube.YouTubeAccountAuthHelper
 import com.example.youtube.YouTubeLiveApiClient
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +46,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = StudioPreferencesRepository(appContext)
     private val youtubeApi = YouTubeLiveApiClient()
     private val goalAudioPlayer = GoalAudioPlayer(appContext)
-    private val previewReplayBuffer = PreviewFrameRingBuffer()
+    val previewReplayRecorder = LocalPreviewReplayRecorder(appContext)
     val broadcastEngine = LiveBroadcastEngine(appContext)
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -116,12 +115,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Preview Replay Frame Buffering ---
+    // --- Native HD/FHD Preview Replay Recorder ---
 
-    fun onPreviewReplayFrame(imageProxy: ImageProxy) {
-        val state = _uiState.value
-        if (!state.overlay.goalReplayEnabled || state.match.isReplayActive) return
-        previewReplayBuffer.offerImageProxy(imageProxy)
+    fun startPreviewReplayRecorder(profile: VideoProfile) {
+        previewReplayRecorder.start(profile)
+    }
+
+    fun stopPreviewReplayRecorder() {
+        previewReplayRecorder.stop()
     }
 
     // --- HUD & Zoom ---
@@ -435,20 +436,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             delay(1_100L)
 
             val isLive = broadcastEngine.isCurrentlyStreaming()
-            val preparedMp4 = if (isLive) {
-                withContext(Dispatchers.IO) { broadcastEngine.exportLiveReplayMp4(durationSec) }
-            } else {
-                null
-            }
-            val preparedFrames = if (preparedMp4 == null) {
-                withContext(Dispatchers.Default) { previewReplayBuffer.snapshotLastSeconds(durationSec) }
-            } else {
-                emptyList()
-            }
-
-            if (preparedMp4 == null && preparedFrames.isEmpty()) {
-                return@launch
-            }
+            val preparedMp4 = withContext(Dispatchers.IO) {
+                if (isLive) {
+                    broadcastEngine.exportLiveReplayMp4(durationSec)
+                } else {
+                    previewReplayRecorder.exportLastSecondsMp4(durationSec)
+                }
+            } ?: return@launch
 
             // Let viewers enjoy the initial goal celebration on the scoreboard (~1.8s), then fire Champions League Wipe!
             delay(1_800L)
@@ -456,39 +450,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val replayId = ++replayIdCounter
             triggerReplayTransitionWipe(durationMs = 960L)
 
-            // Cut seamlessly from Live -> Replay right when the Glass Starball wipe covers 100% of the screen
+            // Cut seamlessly from Live -> Replay right when the transition covers 100% of the screen
             delay(440L)
 
-            if (preparedMp4 != null) {
-                val (mp4File, clipDurationMs) = preparedMp4
-                activeReplayTempFile?.let { runCatching { it.delete() } }
-                activeReplayTempFile = mp4File
+            val (mp4File, clipDurationMs) = preparedMp4
+            activeReplayTempFile?.let { runCatching { it.delete() } }
+            activeReplayTempFile = mp4File
+            previewReplayRecorder.setPaused(true)
 
-                _uiState.update {
-                    it.copy(
-                        match = it.match.copy(isReplayActive = true),
-                        replayPlaybackState = ReplayPlaybackState.PlayingMp4(
-                            id = replayId,
-                            filePath = mp4File.absolutePath,
-                            durationMs = clipDurationMs,
-                        ),
-                    )
-                }
-                pushOverlayToEncoder()
+            _uiState.update {
+                it.copy(
+                    match = it.match.copy(isReplayActive = true),
+                    replayPlaybackState = ReplayPlaybackState.PlayingMp4(
+                        id = replayId,
+                        filePath = mp4File.absolutePath,
+                        durationMs = clipDurationMs,
+                    ),
+                )
+            }
+            pushOverlayToEncoder()
 
-                // Inject the exact same replay into the live YouTube RTMP stream!
+            if (isLive) {
+                // Inject the exact same HD replay into the live YouTube RTMP stream!
                 broadcastEngine.startLiveStreamReplay(mp4File) {
                     onReplayPlaybackFinished(replayId)
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        match = it.match.copy(isReplayActive = true),
-                        replayPlaybackState = ReplayPlaybackState.PlayingFrames(
-                            id = replayId,
-                            frames = preparedFrames,
-                        ),
-                    )
                 }
             }
         }
@@ -510,6 +495,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             delay(380L)
 
             broadcastEngine.stopLiveStreamReplay()
+            previewReplayRecorder.setPaused(false)
             _uiState.update {
                 it.copy(
                     match = it.match.copy(isReplayActive = false),
@@ -529,6 +515,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         replayOrchestrationJob?.cancel()
         replayTransitionClearJob?.cancel()
         broadcastEngine.stopLiveStreamReplay()
+        previewReplayRecorder.setPaused(false)
         _uiState.update {
             it.copy(
                 match = it.match.copy(isReplayActive = false),
@@ -750,7 +737,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleGoalReplayEnabled(enabled: Boolean) {
         if (!enabled) {
             cancelActiveReplayImmediate()
-            previewReplayBuffer.clear()
+            previewReplayRecorder.stop()
         }
         updateOverlay { it.copy(goalReplayEnabled = enabled) }
     }
@@ -848,7 +835,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         bannerDismissJob?.cancel()
         matchIntroDismissJob?.cancel()
         cancelActiveReplayImmediate()
-        previewReplayBuffer.clear()
+        previewReplayRecorder.release()
         goalAudioPlayer.release()
         broadcastEngine.release()
     }
