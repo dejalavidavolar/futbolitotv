@@ -3,18 +3,20 @@ package com.example.streaming
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import com.example.model.GoalBanner
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
-import com.example.model.ScoreboardPosition
 import com.example.model.ScoreboardStyle
 
 /**
- * Renders the live broadcast scoreboard, channel watermark, sponsor badge, lower-third,
- * and event alert banners into a reusable transparent ARGB bitmap for zero-allocation GPU compositing.
+ * Renders the 6 broadcast TV scoreboard styles (always Top-Left), Top-Right channel watermark,
+ * and automatic Centered Goal Banner onto a reusable ARGB bitmap burned into the YouTube RTMP stream.
  */
 class OverlayBitmapRenderer(
     private val width: Int,
@@ -22,22 +24,16 @@ class OverlayBitmapRenderer(
 ) {
     val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
-
     private val scale = width / 1280f
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2f * scale
     }
-    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val textBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-    }
-    private val textRegular = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CBD5E1")
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
     }
 
     @Synchronized
@@ -46,120 +42,152 @@ class OverlayBitmapRenderer(
         val margin = 36f * scale
 
         if (overlay.showScoreboard) {
-            drawScoreboard(match, overlay, margin)
+            drawScoreboard(match, overlay.style, margin)
         }
         if (overlay.showWatermark && overlay.watermarkText.isNotBlank()) {
             drawWatermark(overlay.watermarkText, margin)
         }
-        if (overlay.showSponsor && overlay.sponsorText.isNotBlank()) {
-            drawSponsor(overlay.sponsorText, margin)
-        }
-        if (overlay.showLowerThird && overlay.lowerThirdText.isNotBlank()) {
-            drawLowerThird(overlay.lowerThirdText, margin)
-        }
-        match.activeBanner?.let { banner ->
-            drawEventBanner(banner.title, banner.subtitle, banner.accentColorArgb.toInt(), margin)
+        match.activeGoalBanner?.let { banner ->
+            drawCenteredGoalBanner(banner)
         }
     }
 
-    private fun drawScoreboard(match: MatchState, overlay: OverlayConfig, margin: Float) {
-        val barWidth = when (overlay.style) {
-            ScoreboardStyle.MINIMAL -> 350f * scale
-            ScoreboardStyle.MODERN -> 440f * scale
-            ScoreboardStyle.CLASSIC -> 470f * scale
+    private fun drawScoreboard(match: MatchState, style: ScoreboardStyle, margin: Float) {
+        val left = margin
+        val top = margin
+        val h = 54f * scale
+        val teamW = 104f * scale
+        val scoreW = 94f * scale
+        val clockW = 96f * scale
+        val totalW = teamW * 2 + scoreW + clockW
+
+        val (bgColor, teamTextColor, scoreBg, scoreTextColor, clockBg, clockTextColor, clockOnLeft, corner) =
+            when (style) {
+                ScoreboardStyle.TNT_SPORTS -> StylePalette(
+                    bg = Color.parseColor("#EC0A1022"),
+                    teamText = Color.WHITE,
+                    scoreBg = Color.parseColor("#FF162040"),
+                    scoreText = Color.parseColor("#FF00E5FF"),
+                    clockBg = Color.parseColor("#FFF1F5F9"),
+                    clockText = Color.parseColor("#FF0A1022"),
+                    clockOnLeft = false,
+                    corner = 10f * scale,
+                )
+                ScoreboardStyle.ESPN -> StylePalette(
+                    bg = Color.parseColor("#F015171C"),
+                    teamText = Color.WHITE,
+                    scoreBg = Color.parseColor("#FF282C34"),
+                    scoreText = Color.WHITE,
+                    clockBg = Color.parseColor("#FFD61920"),
+                    clockText = Color.WHITE,
+                    clockOnLeft = false,
+                    corner = 4f * scale,
+                )
+                ScoreboardStyle.FOX_SPORTS -> StylePalette(
+                    bg = Color.parseColor("#F2081B36"),
+                    teamText = Color.WHITE,
+                    scoreBg = Color.parseColor("#FF020710"),
+                    scoreText = Color.WHITE,
+                    clockBg = Color.parseColor("#FF041022"),
+                    clockText = Color.parseColor("#FFFFC300"),
+                    clockOnLeft = true,
+                    corner = 5f * scale,
+                )
+                ScoreboardStyle.LALIGA -> StylePalette(
+                    bg = Color.parseColor("#FAFFFFFF"),
+                    teamText = Color.parseColor("#FF141418"),
+                    scoreBg = Color.parseColor("#FF18181D"),
+                    scoreText = Color.WHITE,
+                    clockBg = Color.parseColor("#FFFF4B44"),
+                    clockText = Color.WHITE,
+                    clockOnLeft = true,
+                    corner = 8f * scale,
+                )
+                ScoreboardStyle.PREMIER_LEAGUE -> StylePalette(
+                    bg = Color.parseColor("#FAFFFFFF"),
+                    teamText = Color.parseColor("#FF37003C"),
+                    scoreBg = Color.parseColor("#FF37003C"),
+                    scoreText = Color.WHITE,
+                    clockBg = Color.parseColor("#FF00FF85"),
+                    clockText = Color.parseColor("#FF37003C"),
+                    clockOnLeft = false,
+                    corner = 8f * scale,
+                )
+                ScoreboardStyle.SERIE_A -> StylePalette(
+                    bg = Color.parseColor("#F0003899"),
+                    teamText = Color.WHITE,
+                    scoreBg = Color.WHITE,
+                    scoreText = Color.parseColor("#FF002B7F"),
+                    clockBg = Color.parseColor("#FF071633"),
+                    clockText = Color.parseColor("#FF38BDF8"),
+                    clockOnLeft = false,
+                    corner = 8f * scale,
+                )
+            }
+
+        // Base bar
+        val fullRect = RectF(left, top, left + totalW, top + h)
+        fillPaint.shader = if (style == ScoreboardStyle.SERIE_A) {
+            LinearGradient(
+                left, top, left + totalW, top,
+                intArrayOf(Color.parseColor("#F0002B7F"), Color.parseColor("#F00050C8"), Color.parseColor("#F0002B7F")),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            null
         }
-        val barHeight = when (overlay.style) {
-            ScoreboardStyle.MINIMAL -> 52f * scale
-            ScoreboardStyle.MODERN -> 62f * scale
-            ScoreboardStyle.CLASSIC -> 60f * scale
+        fillPaint.color = bgColor
+        canvas.drawRoundRect(fullRect, corner, corner, fillPaint)
+        fillPaint.shader = null
+
+        val clockX = if (clockOnLeft) left else left + teamW * 2 + scoreW
+        val teamsStartX = if (clockOnLeft) left + clockW else left
+        val scoreX = teamsStartX + teamW
+        val awayX = scoreX + scoreW
+
+        // Clock plate
+        fillPaint.color = clockBg
+        canvas.drawRoundRect(RectF(clockX, top, clockX + clockW, top + h), corner, corner, fillPaint)
+
+        // Score plate
+        fillPaint.color = scoreBg
+        canvas.drawRect(RectF(scoreX, top, scoreX + scoreW, top + h), fillPaint)
+
+        // Team jersey color bars
+        val barW = 7f * scale
+        fillPaint.color = match.home.colorArgb.toInt()
+        canvas.drawRect(RectF(teamsStartX + 6f * scale, top + 10f * scale, teamsStartX + 6f * scale + barW, top + h - 10f * scale), fillPaint)
+
+        fillPaint.color = match.away.colorArgb.toInt()
+        canvas.drawRect(RectF(awayX + teamW - 6f * scale - barW, top + 10f * scale, awayX + teamW - 6f * scale, top + h - 10f * scale), fillPaint)
+
+        // Fox Sports gold underline
+        if (style == ScoreboardStyle.FOX_SPORTS) {
+            fillPaint.color = Color.parseColor("#FFFFB703")
+            canvas.drawRect(RectF(left, top + h - 4f * scale, left + totalW, top + h), fillPaint)
         }
-        val corner = when (overlay.style) {
-            ScoreboardStyle.MINIMAL -> 26f * scale
-            ScoreboardStyle.MODERN -> 14f * scale
-            ScoreboardStyle.CLASSIC -> 4f * scale
-        }
 
-        val left = when (overlay.position) {
-            ScoreboardPosition.TOP_LEFT, ScoreboardPosition.BOTTOM_LEFT -> margin
-            ScoreboardPosition.TOP_CENTER, ScoreboardPosition.BOTTOM_CENTER -> (width - barWidth) / 2f
-        }
-        val top = when (overlay.position) {
-            ScoreboardPosition.TOP_LEFT, ScoreboardPosition.TOP_CENTER -> margin
-            ScoreboardPosition.BOTTOM_LEFT, ScoreboardPosition.BOTTOM_CENTER -> height - margin - barHeight -
-                if (overlay.showLowerThird) 54f * scale else 0f
-        }
+        val textMidY = top + h / 2f + 8f * scale
 
-        val rect = RectF(left, top, left + barWidth, top + barHeight)
-        bgPaint.color = Color.parseColor("#DC0B111A")
-        canvas.drawRoundRect(rect, corner, corner, bgPaint)
-        strokePaint.color = Color.parseColor("#44FFFFFF")
-        canvas.drawRoundRect(rect, corner, corner, strokePaint)
-
-        // Home color bar
-        val stripeW = 8f * scale
-        accentPaint.color = match.home.colorArgb.toInt()
-        canvas.drawRoundRect(
-            RectF(left + 6f * scale, top + 8f * scale, left + 6f * scale + stripeW, top + barHeight - 8f * scale),
-            4f * scale,
-            4f * scale,
-            accentPaint,
-        )
-
-        // Away color bar
-        accentPaint.color = match.away.colorArgb.toInt()
-        canvas.drawRoundRect(
-            RectF(left + barWidth - 6f * scale - stripeW, top + 8f * scale, left + barWidth - 6f * scale, top + barHeight - 8f * scale),
-            4f * scale,
-            4f * scale,
-            accentPaint,
-        )
-
-        val centerY = top + barHeight / 2f
-        val clockBoxW = 128f * scale
-        val clockLeft = left + (barWidth - clockBoxW) / 2f
-        val clockRect = RectF(clockLeft, top + 6f * scale, clockLeft + clockBoxW, top + barHeight - 6f * scale)
-        bgPaint.color = Color.parseColor("#FF162030")
-        canvas.drawRoundRect(clockRect, 10f * scale, 10f * scale, bgPaint)
-
-        // Period + Clock
-        textBold.textSize = 15f * scale
-        textBold.color = Color.parseColor("#00E676")
+        // Clock digits
+        textBold.textSize = 20f * scale
+        textBold.color = clockTextColor
         textBold.textAlign = Paint.Align.CENTER
-        val periodLabel = if (match.addedMinutes > 0) "${match.period.shortLabel} +${match.addedMinutes}'" else match.period.shortLabel
-        canvas.drawText(periodLabel, clockRect.centerX(), clockRect.top + 18f * scale, textBold)
+        canvas.drawText(match.formattedClock(), clockX + clockW / 2f, textMidY - 1f * scale, textBold)
 
-        textBold.textSize = 24f * scale
-        textBold.color = Color.WHITE
-        canvas.drawText(match.formattedClock(), clockRect.centerX(), clockRect.bottom - 10f * scale, textBold)
-
-        // Home abbr + score
+        // Home & Away abbreviations
         textBold.textSize = 22f * scale
-        textBold.textAlign = Paint.Align.LEFT
-        canvas.drawText(match.home.abbreviation.take(3).uppercase(), left + 22f * scale, centerY + 8f * scale, textBold)
+        textBold.color = teamTextColor
+        textBold.textAlign = Paint.Align.CENTER
+        canvas.drawText(match.home.abbreviation.take(3).uppercase(), teamsStartX + teamW / 2f + 5f * scale, textMidY, textBold)
+        canvas.drawText(match.away.abbreviation.take(3).uppercase(), awayX + teamW / 2f - 5f * scale, textMidY, textBold)
 
-        textBold.textSize = 30f * scale
-        textBold.textAlign = Paint.Align.RIGHT
-        canvas.drawText(match.home.score.toString(), clockLeft - 14f * scale, centerY + 10f * scale, textBold)
-
-        // Away score + abbr
-        textBold.textSize = 30f * scale
-        textBold.textAlign = Paint.Align.LEFT
-        canvas.drawText(match.away.score.toString(), clockRect.right + 14f * scale, centerY + 10f * scale, textBold)
-
-        textBold.textSize = 22f * scale
-        textBold.textAlign = Paint.Align.RIGHT
-        canvas.drawText(match.away.abbreviation.take(3).uppercase(), left + barWidth - 22f * scale, centerY + 8f * scale, textBold)
-
-        // Optional Fútbol 7 fouls indicator strip
-        if (overlay.showFouls) {
-            val fTop = top + barHeight + 6f * scale
-            textRegular.textSize = 14f * scale
-            textRegular.color = Color.parseColor("#E2E8F0")
-            textRegular.textAlign = Paint.Align.LEFT
-            canvas.drawText("Faltas: ${match.home.fouls}", left + 12f * scale, fTop + 14f * scale, textRegular)
-            textRegular.textAlign = Paint.Align.RIGHT
-            canvas.drawText("Faltas: ${match.away.fouls}", left + barWidth - 12f * scale, fTop + 14f * scale, textRegular)
-        }
+        // Scoreline
+        textBold.textSize = 27f * scale
+        textBold.color = scoreTextColor
+        textBold.textAlign = Paint.Align.CENTER
+        canvas.drawText("${match.home.score} - ${match.away.score}", scoreX + scoreW / 2f, textMidY + 2f * scale, textBold)
     }
 
     private fun drawWatermark(text: String, margin: Float) {
@@ -173,76 +201,52 @@ class OverlayBitmapRenderer(
         val left = right - textW - padH * 2 - 18f * scale
         val rect = RectF(left, margin, right, margin + boxH)
 
-        bgPaint.color = Color.parseColor("#B80B111A")
-        canvas.drawRoundRect(rect, 19f * scale, 19f * scale, bgPaint)
+        fillPaint.color = Color.parseColor("#B80B111A")
+        canvas.drawRoundRect(rect, 19f * scale, 19f * scale, fillPaint)
 
-        // Live red dot
-        accentPaint.color = Color.parseColor("#FF2D55")
-        canvas.drawCircle(left + 16f * scale, rect.centerY(), 5f * scale, accentPaint)
+        fillPaint.color = Color.parseColor("#FFFF2D55")
+        canvas.drawCircle(left + 16f * scale, rect.centerY(), 5f * scale, fillPaint)
 
         textBold.color = Color.WHITE
         canvas.drawText(label, right - padH, rect.centerY() + 6f * scale, textBold)
     }
 
-    private fun drawSponsor(text: String, margin: Float) {
-        textRegular.textSize = 16f * scale
-        textRegular.textAlign = Paint.Align.RIGHT
-        val label = text.take(28)
-        val textW = textRegular.measureText(label)
-        val padH = 14f * scale
-        val boxH = 34f * scale
-        val right = width - margin
-        val bottom = height - margin
-        val rect = RectF(right - textW - padH * 2, bottom - boxH, right, bottom)
-        bgPaint.color = Color.parseColor("#B00B111A")
-        canvas.drawRoundRect(rect, 10f * scale, 10f * scale, bgPaint)
-        textRegular.color = Color.parseColor("#E2E8F0")
-        canvas.drawText(label, right - padH, rect.centerY() + 5f * scale, textRegular)
-    }
+    private fun drawCenteredGoalBanner(banner: GoalBanner) {
+        val boxW = 480f * scale
+        val boxH = 176f * scale
+        val left = (width - boxW) / 2f
+        val top = (height - boxH) / 2f
+        val rect = RectF(left, top, left + boxW, top + boxH)
+        val accent = banner.accentColorArgb.toInt()
 
-    private fun drawLowerThird(text: String, margin: Float) {
-        val barH = 40f * scale
-        val bottom = height - margin
-        val rect = RectF(margin, bottom - barH, margin + 540f * scale, bottom)
-        bgPaint.color = Color.parseColor("#CC0D121B")
-        canvas.drawRoundRect(rect, 10f * scale, 10f * scale, bgPaint)
+        fillPaint.color = Color.parseColor("#EB070A0F")
+        canvas.drawRoundRect(rect, 24f * scale, 24f * scale, fillPaint)
 
-        accentPaint.color = Color.parseColor("#00E676")
+        strokePaint.color = accent
+        strokePaint.strokeWidth = 3f * scale
+        canvas.drawRoundRect(rect, 24f * scale, 24f * scale, strokePaint)
+
+        // Top team accent bar
+        fillPaint.color = accent
         canvas.drawRoundRect(
-            RectF(rect.left, rect.top, rect.left + 6f * scale, rect.bottom),
+            RectF(rect.centerX() - 46f * scale, top + 16f * scale, rect.centerX() + 46f * scale, top + 22f * scale),
             3f * scale,
             3f * scale,
-            accentPaint,
+            fillPaint,
         )
 
-        textBold.textSize = 18f * scale
+        textBold.textAlign = Paint.Align.CENTER
+        textBold.textSize = 52f * scale
+        textBold.color = accent
+        canvas.drawText("¡GOOOOL!", rect.centerX(), top + 82f * scale, textBold)
+
+        textBold.textSize = 28f * scale
         textBold.color = Color.WHITE
-        textBold.textAlign = Paint.Align.LEFT
-        canvas.drawText(text.take(48), rect.left + 18f * scale, rect.centerY() + 6f * scale, textBold)
-    }
+        canvas.drawText(banner.teamName.uppercase().take(24), rect.centerX(), top + 122f * scale, textBold)
 
-    private fun drawEventBanner(title: String, subtitle: String, accentColor: Int, margin: Float) {
-        val boxW = 460f * scale
-        val boxH = 74f * scale
-        val left = (width - boxW) / 2f
-        val bottom = height - margin - 56f * scale
-        val rect = RectF(left, bottom - boxH, left + boxW, bottom)
-
-        bgPaint.color = Color.parseColor("#EB0B111A")
-        canvas.drawRoundRect(rect, 16f * scale, 16f * scale, bgPaint)
-
-        accentPaint.color = accentColor
-        canvas.drawRoundRect(RectF(left, rect.top, left + 10f * scale, rect.bottom), 5f * scale, 5f * scale, accentPaint)
-
-        textBold.textSize = 26f * scale
-        textBold.color = accentColor
-        textBold.textAlign = Paint.Align.LEFT
-        canvas.drawText(title, left + 26f * scale, rect.top + 32f * scale, textBold)
-
-        textRegular.textSize = 18f * scale
-        textRegular.color = Color.WHITE
-        textRegular.textAlign = Paint.Align.LEFT
-        canvas.drawText(subtitle, left + 26f * scale, rect.bottom - 16f * scale, textRegular)
+        textBold.textSize = 22f * scale
+        textBold.color = Color.parseColor("#E2E8F0")
+        canvas.drawText(banner.scoreLine, rect.centerX(), top + 156f * scale, textBold)
     }
 
     fun release() {
@@ -250,4 +254,15 @@ class OverlayBitmapRenderer(
             bitmap.recycle()
         }
     }
+
+    private data class StylePalette(
+        val bg: Int,
+        val teamText: Int,
+        val scoreBg: Int,
+        val scoreText: Int,
+        val clockBg: Int,
+        val clockText: Int,
+        val clockOnLeft: Boolean,
+        val corner: Float,
+    )
 }

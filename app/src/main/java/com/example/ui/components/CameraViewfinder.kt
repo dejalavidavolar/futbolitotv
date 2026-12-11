@@ -7,6 +7,9 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,13 +37,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 
 /**
- * Full-bleed hardware CameraX viewfinder with PERFORMANCE SurfaceView mode for lower battery draw,
- * pinch-to-zoom, tap-to-toggle minimalist HUD, and seamless dual-preview binding for live RTMP encoding.
+ * Full-bleed hardware CameraX viewfinder locked to the main rear camera,
+ * using PERFORMANCE SurfaceView mode for battery efficiency and smooth interpolated zoom transitions.
  */
 @Composable
 fun CameraViewfinder(
     hasCameraPermission: Boolean,
-    useFrontCamera: Boolean,
     zoomRatio: Float,
     isStreamingActive: Boolean,
     encoderSurfaceProvider: Preview.SurfaceProvider,
@@ -51,11 +54,25 @@ fun CameraViewfinder(
     val lifecycleOwner = LocalLifecycleOwner.current
     var cameraUnavailable by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    var currentZoom by remember { mutableStateOf(zoomRatio) }
+    var gestureZoom by remember { mutableFloatStateOf(zoomRatio) }
+
+    // Smooth cinematic zoom interpolation so 1x -> 1.5x -> 2x never snaps abruptly
+    val smoothZoom by animateFloatAsState(
+        targetValue = zoomRatio,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "camera_smooth_zoom",
+    )
 
     LaunchedEffect(zoomRatio) {
-        currentZoom = zoomRatio
-        boundCamera?.cameraControl?.setZoomRatio(zoomRatio)
+        gestureZoom = zoomRatio
+    }
+
+    LaunchedEffect(smoothZoom, boundCamera) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        val state = cam.cameraInfo.zoomState.value
+        val minZ = state?.minZoomRatio ?: 1.0f
+        val maxZ = state?.maxZoomRatio ?: 4.0f
+        cam.cameraControl.setZoomRatio(smoothZoom.coerceIn(minZ, maxZ))
     }
 
     Box(
@@ -68,8 +85,8 @@ fun CameraViewfinder(
             .pointerInput(Unit) {
                 detectTransformGestures { _, _, zoom, _ ->
                     if (zoom != 1f) {
-                        val updated = (currentZoom * zoom).coerceIn(1.0f, 4.0f)
-                        currentZoom = updated
+                        val updated = (gestureZoom * zoom).coerceIn(1.0f, 4.0f)
+                        gestureZoom = updated
                         onPinchZoom(updated)
                     }
                 }
@@ -92,7 +109,7 @@ fun CameraViewfinder(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            DisposableEffect(lifecycleOwner, useFrontCamera, isStreamingActive) {
+            DisposableEffect(lifecycleOwner, isStreamingActive) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
                 var provider: ProcessCameraProvider? = null
@@ -100,14 +117,7 @@ fun CameraViewfinder(
                 cameraProviderFuture.addListener({
                     try {
                         provider = cameraProviderFuture.get()
-                        val selector = if (useFrontCamera) {
-                            CameraSelector.DEFAULT_FRONT_CAMERA
-                        } else {
-                            CameraSelector.DEFAULT_BACK_CAMERA
-                        }
-
                         val availableSelector = when {
-                            provider?.hasCamera(selector) == true -> selector
                             provider?.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) == true -> CameraSelector.DEFAULT_BACK_CAMERA
                             provider?.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) == true -> CameraSelector.DEFAULT_FRONT_CAMERA
                             else -> null
@@ -140,7 +150,10 @@ fun CameraViewfinder(
                                 displayPreview,
                             )
                         }
-                        boundCamera?.cameraControl?.setZoomRatio(zoomRatio)
+                        val state = boundCamera?.cameraInfo?.zoomState?.value
+                        val minZ = state?.minZoomRatio ?: 1.0f
+                        val maxZ = state?.maxZoomRatio ?: 4.0f
+                        boundCamera?.cameraControl?.setZoomRatio(smoothZoom.coerceIn(minZ, maxZ))
                     } catch (e: Exception) {
                         Log.w("CameraViewfinder", "Camera bind failed: ${e.message}")
                         cameraUnavailable = true
@@ -153,7 +166,6 @@ fun CameraViewfinder(
                 }
             }
         } else {
-            // Floodlit night Fútbol 7 pitch preview backdrop while camera permission is pending or unavailable
             Image(
                 painter = painterResource(id = R.drawable.img_pitch_backdrop_1796951878195),
                 contentDescription = null,

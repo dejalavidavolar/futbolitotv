@@ -1,6 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -9,6 +14,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,29 +33,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.BatteryStd
-import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,9 +57,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,12 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.model.DeviceHealthState
-import com.example.model.EventBannerType
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StudioUiState
-import com.example.ui.theme.CardAmber
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ObsidianContainer
@@ -83,28 +82,26 @@ import com.example.ui.theme.TelemetryMonoFont
 import kotlinx.coroutines.delay
 
 /**
- * Tap-to-reveal minimalist floating HUD.
- * When hidden, ZERO chrome clutters the viewfinder — only the live TV scoreboard and a subtle status indicator remain.
+ * Ultra-minimalist tap-to-reveal HUD:
+ * - No top info bar (720p/eco/battery/temp removed)
+ * - No top action bar (mic/switch camera removed)
+ * - Eco Screen & Settings moved cleanly right above the bottom score/clock/live bar
+ * - Tactile animated -/+ goal buttons with spring compression, glow & haptic feedback
  */
 @Composable
 fun MinimalistHudLayer(
     state: StudioUiState,
     onToggleEcoScreen: () -> Unit,
-    onToggleMic: () -> Unit,
-    onSwitchCamera: () -> Unit,
     onOpenSettings: (SetupTab) -> Unit,
     onSelectZoom: (Float) -> Unit,
     onAdjustScore: (isHome: Boolean, delta: Int) -> Unit,
     onToggleClock: () -> Unit,
-    onAdvancePeriod: () -> Unit,
     onToggleBroadcast: () -> Unit,
-    onTriggerQuickEvent: (EventBannerType) -> Unit,
-    onToggleLowerThird: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle live/hint indicator when HUD is hidden
+        // Subtle live elapsed indicator when HUD is hidden
         AnimatedVisibility(
             visible = !state.hudVisible && !state.ecoScreenActive,
             enter = fadeIn(),
@@ -147,149 +144,55 @@ fun MinimalistHudLayer(
             }
         }
 
-        // Top Floating Studio Bar (appears/disappears on tap)
+        // Honest RTMP / YouTube Error Banner (only when an actual connection error happens)
         AnimatedVisibility(
-            visible = state.hudVisible && !state.ecoScreenActive,
+            visible = state.connectionState is StreamConnectionState.Error && !state.ecoScreenActive,
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut() + slideOutVertically { -it / 2 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(top = 60.dp, start = 20.dp, end = 20.dp),
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 56.dp), // Clears top scoreboard & watermark cleanly
+            val errState = state.connectionState as? StreamConnectionState.Error
+            if (errState != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LiveCrimson.copy(alpha = 0.92f),
+                    modifier = Modifier.widthIn(max = 520.dp),
                 ) {
-                    // Left: Stream status + real telemetry pill
-                    StreamTelemetryPill(
-                        connectionState = state.connectionState,
-                        health = state.deviceHealth,
-                        presetBadge = state.streamSettings.energyPreset.badge,
-                        onClick = { onOpenSettings(SetupTab.YOUTUBE_ECO) },
-                    )
-
-                    // Right: Minimalist 4-icon studio toolbar
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ObsidianBlack.copy(alpha = 0.76f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        ) {
-                            HudIconButton(
-                                icon = Icons.Filled.DarkMode,
-                                contentDescription = stringResource(R.string.action_eco_screen),
-                                tint = PitchEmerald,
-                                tag = "eco_screen_button",
-                                onClick = onToggleEcoScreen,
-                            )
-                            HudIconButton(
-                                icon = if (state.micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                contentDescription = stringResource(
-                                    if (state.micMuted) R.string.action_unmute_mic else R.string.action_mute_mic,
-                                ),
-                                tint = if (state.micMuted) LiveCrimson else Color.White,
-                                tag = "mic_toggle_button",
-                                onClick = onToggleMic,
-                            )
-                            HudIconButton(
-                                icon = Icons.Filled.Cameraswitch,
-                                contentDescription = stringResource(R.string.action_switch_camera),
-                                tint = Color.White,
-                                tag = "switch_camera_button",
-                                onClick = onSwitchCamera,
-                            )
-                            HudIconButton(
-                                icon = Icons.Filled.Tune,
-                                contentDescription = stringResource(R.string.action_settings),
-                                tint = Color.White,
-                                tag = "open_settings_button",
-                                onClick = { onOpenSettings(SetupTab.MATCH) },
-                            )
-                        }
-                    }
-                }
-
-                // Thermal warning banner (only when device gets genuinely hot)
-                if (state.deviceHealth.isThermalHot) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CardAmber.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, CardAmber.copy(alpha = 0.6f)),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = CardAmber,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.thermal_warning, state.deviceHealth.temperatureCelsius),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
-
-                // Honest RTMP Error Banner
-                if (state.connectionState is StreamConnectionState.Error) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LiveCrimson.copy(alpha = 0.90f),
-                        modifier = Modifier.widthIn(max = 520.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Text(
+                            text = errState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.action_configure_youtube),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = state.connectionState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.action_configure_youtube),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.28f))
-                                    .clickable {
-                                        onDismissError()
-                                        onOpenSettings(SetupTab.YOUTUBE_ECO)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.28f))
+                                .clickable {
+                                    onDismissError()
+                                    onOpenSettings(SetupTab.YOUTUBE_ECO)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
                     }
                 }
             }
         }
 
-        // Right-edge compact Zoom Selector (visible with HUD)
+        // Right-edge smooth Zoom Selector (visible with HUD)
         AnimatedVisibility(
             visible = state.hudVisible && !state.ecoScreenActive,
             enter = fadeIn(),
@@ -309,12 +212,22 @@ fun MinimalistHudLayer(
                 ) {
                     listOf(1.0f to "1x", 1.5f to "1.5", 2.0f to "2x").forEach { (ratio, label) ->
                         val selected = kotlin.math.abs(state.zoomRatio - ratio) < 0.2f
+                        val bgColor by animateColorAsState(
+                            targetValue = if (selected) PitchEmerald.copy(alpha = 0.28f) else Color.Transparent,
+                            animationSpec = tween(220),
+                            label = "zoom_bg",
+                        )
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) PitchEmerald else Color.White.copy(alpha = 0.8f),
+                            animationSpec = tween(220),
+                            label = "zoom_text",
+                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(if (selected) PitchEmerald.copy(alpha = 0.24f) else Color.Transparent)
+                                .background(bgColor)
                                 .clickable { onSelectZoom(ratio) },
                         ) {
                             Text(
@@ -322,7 +235,7 @@ fun MinimalistHudLayer(
                                 fontFamily = TelemetryMonoFont,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 11.sp,
-                                color = if (selected) PitchEmerald else Color.White.copy(alpha = 0.8f),
+                                color = textColor,
                             )
                         }
                     }
@@ -330,7 +243,7 @@ fun MinimalistHudLayer(
             }
         }
 
-        // Bottom Floating Match & Live Dock (appears/disappears on tap)
+        // Bottom Floating Studio Controls (appears/disappears cleanly on screen tap)
         AnimatedVisibility(
             visible = state.hudVisible && !state.ecoScreenActive,
             enter = fadeIn() + slideInVertically { it / 2 },
@@ -338,62 +251,49 @@ fun MinimalistHudLayer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                // Quick broadcast graphics triggers (1 tap!)
+                // Moved here: Only Pantalla Eco & Ajustes pills (clean & clutter-free!)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(bottom = 10.dp),
                 ) {
-                    QuickEventPill(
-                        label = stringResource(R.string.event_goal),
-                        dotColor = PitchEmerald,
-                        icon = Icons.Filled.SportsSoccer,
-                        tag = "quick_goal_chip",
-                        onClick = { onTriggerQuickEvent(EventBannerType.GOAL) },
+                    HudUtilityPill(
+                        label = stringResource(R.string.action_eco_screen),
+                        icon = Icons.Filled.DarkMode,
+                        iconTint = PitchEmerald,
+                        tag = "eco_screen_button",
+                        onClick = onToggleEcoScreen,
                     )
-                    QuickEventPill(
-                        label = stringResource(R.string.event_yellow_card),
-                        dotColor = CardAmber,
-                        tag = "quick_yellow_chip",
-                        onClick = { onTriggerQuickEvent(EventBannerType.YELLOW_CARD) },
-                    )
-                    QuickEventPill(
-                        label = stringResource(R.string.event_red_card),
-                        dotColor = LiveCrimson,
-                        tag = "quick_red_chip",
-                        onClick = { onTriggerQuickEvent(EventBannerType.RED_CARD) },
-                    )
-                    QuickEventPill(
-                        label = stringResource(R.string.event_ticker),
-                        dotColor = if (state.overlay.showLowerThird) PitchEmerald else SoftSilver,
-                        icon = Icons.Filled.Campaign,
-                        active = state.overlay.showLowerThird,
-                        tag = "quick_ticker_chip",
-                        onClick = onToggleLowerThird,
+                    HudUtilityPill(
+                        label = stringResource(R.string.action_settings),
+                        icon = Icons.Filled.Tune,
+                        iconTint = Color.White,
+                        tag = "open_settings_button",
+                        onClick = { onOpenSettings(SetupTab.MATCH) },
                     )
                 }
 
-                // Main Minimalist Score + Clock + Go Live Bar
+                // Bottom Match Dock: Home -/+ | Clock Play/Pause + Transmitir | Away -/+
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     color = ObsidianBlack.copy(alpha = 0.84f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier.widthIn(max = 640.dp),
+                    modifier = Modifier.widthIn(max = 620.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        // Home quick stepper
-                        QuickScoreStepper(
+                        // Home animated score stepper
+                        AnimatedScoreStepper(
                             abbreviation = state.match.home.abbreviation,
                             accentColor = Color(state.match.home.colorArgb),
                             onDecrement = { onAdjustScore(true, -1) },
@@ -402,54 +302,24 @@ fun MinimalistHudLayer(
                             plusTag = "home_score_plus",
                         )
 
-                        // Center: Clock toggle + Period + Iconic Live Button
+                        // Center: Clock toggle + Transmitir/Detener (no period button)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = ObsidianContainer,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("clock_toggle_button")
-                                    .clip(CircleShape)
-                                    .clickable { onToggleClock() },
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (state.match.clockRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                        contentDescription = stringResource(
-                                            if (state.match.clockRunning) R.string.action_pause_clock else R.string.action_play_clock,
-                                        ),
-                                        tint = if (state.match.clockRunning) PitchEmerald else Color.White,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = ObsidianContainer,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("period_button")
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onAdvancePeriod() },
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                ) {
-                                    Text(
-                                        text = state.match.period.shortLabel,
-                                        fontFamily = TelemetryMonoFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = PitchEmerald,
-                                    )
-                                }
-                            }
+                            AnimatedCircleButton(
+                                icon = if (state.match.clockRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = stringResource(
+                                    if (state.match.clockRunning) R.string.action_pause_clock else R.string.action_play_clock,
+                                ),
+                                baseColor = ObsidianContainer,
+                                pressedColor = PitchEmerald.copy(alpha = 0.35f),
+                                borderColor = if (state.match.clockRunning) PitchEmerald.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
+                                iconTint = if (state.match.clockRunning) PitchEmerald else Color.White,
+                                sizeDp = 48,
+                                tag = "clock_toggle_button",
+                                onClick = onToggleClock,
+                            )
 
                             GoLiveButton(
                                 connectionState = state.connectionState,
@@ -457,8 +327,8 @@ fun MinimalistHudLayer(
                             )
                         }
 
-                        // Away quick stepper
-                        QuickScoreStepper(
+                        // Away animated score stepper
+                        AnimatedScoreStepper(
                             abbreviation = state.match.away.abbreviation,
                             accentColor = Color(state.match.away.colorArgb),
                             onDecrement = { onAdjustScore(false, -1) },
@@ -474,90 +344,167 @@ fun MinimalistHudLayer(
 }
 
 @Composable
-private fun StreamTelemetryPill(
-    connectionState: StreamConnectionState,
-    health: DeviceHealthState,
-    presetBadge: String,
+private fun HudUtilityPill(
+    label: String,
+    icon: ImageVector,
+    iconTint: Color,
+    tag: String,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+        label = "utility_pill_scale",
+    )
+
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = ObsidianBlack.copy(alpha = 0.76f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        color = ObsidianBlack.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = Modifier
-            .testTag("telemetry_pill")
+            .scale(scale)
+            .testTag(tag)
             .clip(RoundedCornerShape(999.dp))
-            .clickable { onClick() },
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = PitchEmerald),
+                onClick = onClick,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            when (connectionState) {
-                is StreamConnectionState.Live -> {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(LiveCrimson),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    LiveElapsedText(startedAtMs = connectionState.startedAtMs)
-                    if (connectionState.bitrateKbps > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${connectionState.bitrateKbps} kbps",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PitchEmerald,
-                        )
-                    }
-                }
-                is StreamConnectionState.Connecting,
-                is StreamConnectionState.Reconnecting -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 2.dp,
-                        color = CardAmber,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.status_connecting),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CardAmber,
-                    )
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(PitchEmerald),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = presetBadge,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
             Icon(
-                imageVector = if (health.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                imageVector = icon,
                 contentDescription = null,
-                tint = when {
-                    health.batteryPercent <= 15 -> LiveCrimson
-                    health.isCharging -> PitchEmerald
-                    else -> SoftSilver
-                },
-                modifier = Modifier.size(14.dp),
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "${health.batteryPercent}% · ${health.temperatureCelsius}°C",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (health.isThermalHot) CardAmber else SoftSilver,
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnimatedScoreStepper(
+    abbreviation: String,
+    accentColor: Color,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    minusTag: String,
+    plusTag: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accentColor),
+        )
+        Text(
+            text = abbreviation.take(3).uppercase(),
+            style = MaterialTheme.typography.labelLarge,
+            color = SoftSilver,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+        )
+        AnimatedCircleButton(
+            icon = Icons.Filled.Remove,
+            contentDescription = "-1 $abbreviation",
+            baseColor = ObsidianContainer,
+            pressedColor = Color.White.copy(alpha = 0.25f),
+            borderColor = Color.White.copy(alpha = 0.18f),
+            iconTint = SoftSilver,
+            sizeDp = 44,
+            tag = minusTag,
+            onClick = onDecrement,
+        )
+        AnimatedCircleButton(
+            icon = Icons.Filled.Add,
+            contentDescription = "+1 $abbreviation",
+            baseColor = accentColor.copy(alpha = 0.28f),
+            pressedColor = accentColor.copy(alpha = 0.85f),
+            borderColor = accentColor.copy(alpha = 0.80f),
+            iconTint = Color.White,
+            sizeDp = 48,
+            tag = plusTag,
+            onClick = onIncrement,
+        )
+    }
+}
+
+@Composable
+private fun AnimatedCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    baseColor: Color,
+    pressedColor: Color,
+    borderColor: Color,
+    iconTint: Color,
+    sizeDp: Int,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.78f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "btn_press_scale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isPressed) pressedColor else baseColor,
+        animationSpec = tween(durationMillis = 90),
+        label = "btn_press_bg",
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = if (isPressed) Color.White else borderColor,
+        animationSpec = tween(durationMillis = 90),
+        label = "btn_press_border",
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(if (isPressed) 2.dp else 1.2.dp, animatedBorder),
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .scale(scale)
+            .testTag(tag)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = Color.White),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                },
+            ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size((sizeDp * 0.48f).dp),
             )
         }
     }
@@ -583,147 +530,6 @@ private fun LiveElapsedText(startedAtMs: Long) {
 }
 
 @Composable
-private fun HudIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color,
-    tag: String,
-    onClick: () -> Unit,
-) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(48.dp)
-            .testTag(tag),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(21.dp),
-        )
-    }
-}
-
-@Composable
-private fun QuickEventPill(
-    label: String,
-    dotColor: Color,
-    tag: String,
-    icon: ImageVector? = null,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (active) PitchEmerald.copy(alpha = 0.22f) else ObsidianBlack.copy(alpha = 0.72f),
-        border = BorderStroke(
-            1.dp,
-            if (active) PitchEmerald else Color.White.copy(alpha = 0.14f),
-        ),
-        modifier = Modifier
-            .testTag(tag)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable { onClick() },
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = dotColor,
-                    modifier = Modifier.size(14.dp),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(width = 9.dp, height = 13.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(dotColor),
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickScoreStepper(
-    abbreviation: String,
-    accentColor: Color,
-    onDecrement: () -> Unit,
-    onIncrement: () -> Unit,
-    minusTag: String,
-    plusTag: String,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(24.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(accentColor),
-        )
-        Text(
-            text = abbreviation.take(3).uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = SoftSilver,
-            maxLines = 1,
-            overflow = TextOverflow.Clip,
-        )
-        Surface(
-            shape = CircleShape,
-            color = ObsidianContainer,
-            modifier = Modifier
-                .size(40.dp)
-                .testTag(minusTag)
-                .clip(CircleShape)
-                .clickable { onDecrement() },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Remove,
-                    contentDescription = "-1 $abbreviation",
-                    tint = SoftSilver,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        Surface(
-            shape = CircleShape,
-            color = accentColor.copy(alpha = 0.24f),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .size(44.dp)
-                .testTag(plusTag)
-                .clip(CircleShape)
-                .clickable { onIncrement() },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "+1 $abbreviation",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun GoLiveButton(
     connectionState: StreamConnectionState,
     onClick: () -> Unit,
@@ -739,7 +545,7 @@ private fun GoLiveButton(
             containerColor = if (isLive) LiveCrimson else PitchEmerald,
             contentColor = if (isLive) Color.White else ObsidianBlack,
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
         modifier = Modifier
             .height(48.dp)
             .testTag("go_live_button"),
@@ -758,7 +564,7 @@ private fun GoLiveButton(
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = stringResource(R.string.action_stop_live),
                     style = MaterialTheme.typography.labelLarge,
@@ -785,7 +591,6 @@ private fun GoLiveButton(
 
 /**
  * AMOLED Black-Out Battery Saver overlay while live streaming.
- * Keeps pixels off and window brightness minimal while preserving accidental-touch protection.
  */
 @Composable
 fun EcoScreenBlackoutOverlay(
@@ -839,13 +644,7 @@ fun EcoScreenBlackoutOverlay(
                 color = Color.White.copy(alpha = 0.55f),
             )
 
-            Text(
-                text = "${state.deviceHealth.batteryPercent}% · ${state.deviceHealth.temperatureCelsius}°C",
-                style = MaterialTheme.typography.labelMedium,
-                color = PitchEmerald.copy(alpha = 0.45f),
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = stringResource(R.string.eco_mode_unlock),
                 style = MaterialTheme.typography.bodySmall,

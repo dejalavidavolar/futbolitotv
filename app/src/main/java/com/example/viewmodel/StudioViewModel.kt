@@ -7,21 +7,19 @@ import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.StudioPreferencesRepository
-import com.example.model.ClockDirection
 import com.example.model.EnergyPreset
-import com.example.model.EventBannerType
-import com.example.model.LiveEventBanner
-import com.example.model.MatchPeriod
-import com.example.model.MatchState
+import com.example.model.GoalBanner
 import com.example.model.OverlayConfig
-import com.example.model.ScoreboardPosition
 import com.example.model.ScoreboardStyle
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
+import com.example.model.YouTubeAccountState
+import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
 import com.example.system.DeviceHealthMonitor
+import com.example.youtube.YouTubeLiveApiClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +34,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = StudioPreferencesRepository(application)
     private val healthMonitor = DeviceHealthMonitor(application)
+    private val youtubeApi = YouTubeLiveApiClient()
     val broadcastEngine = LiveBroadcastEngine()
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -47,6 +46,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var bannerIdCounter = 0L
 
     init {
+        broadcastEngine.setMicMuted(false)
+
         viewModelScope.launch {
             val saved = repository.configFlow.first()
             _uiState.update { current ->
@@ -54,11 +55,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     match = current.match.copy(
                         home = saved.matchDefaults.home,
                         away = saved.matchDefaults.away,
-                        halfDurationMinutes = saved.matchDefaults.halfDurationMinutes,
-                        clockDirection = saved.matchDefaults.clockDirection,
                     ),
                     overlay = saved.overlay,
                     streamSettings = saved.streamSettings,
+                    youtubeAccount = current.youtubeAccount.copy(
+                        accountEmail = saved.savedYoutubeEmail,
+                        channelTitle = saved.savedYoutubeChannel,
+                    ),
                 )
             }
             pushOverlayToEncoder()
@@ -83,7 +86,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- HUD & Camera controls ---
+    // --- HUD & Zoom ---
 
     fun toggleHudVisibility() {
         val next = !_uiState.value.hudVisible
@@ -106,8 +109,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.connectionState is StreamConnectionState.Live &&
             state.streamSettings.autoHideHud &&
-            state.setupSheetTab == null &&
-            state.quickEventDialogType == null
+            state.setupSheetTab == null
         ) {
             scheduleHudAutoHide()
         } else {
@@ -122,8 +124,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val s = _uiState.value
             if (s.connectionState is StreamConnectionState.Live &&
                 s.streamSettings.autoHideHud &&
-                s.setupSheetTab == null &&
-                s.quickEventDialogType == null
+                s.setupSheetTab == null
             ) {
                 _uiState.update { it.copy(hudVisible = false) }
             }
@@ -131,20 +132,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEcoScreenActive(active: Boolean) {
-        _uiState.update { it.copy(ecoScreenActive = active, hudVisible = if (active) false else true) }
+        _uiState.update { it.copy(ecoScreenActive = active, hudVisible = !active) }
         if (!active) scheduleHudAutoHideIfLive()
-    }
-
-    fun toggleMicMuted() {
-        registerHudInteraction()
-        val next = !_uiState.value.micMuted
-        broadcastEngine.setMicMuted(next)
-        _uiState.update { it.copy(micMuted = next) }
-    }
-
-    fun toggleCameraFacing() {
-        registerHudInteraction()
-        _uiState.update { it.copy(useFrontCamera = !it.useFrontCamera, zoomRatio = 1.0f) }
     }
 
     fun setZoomRatio(zoom: Float) {
@@ -162,13 +151,83 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         scheduleHudAutoHideIfLive()
     }
 
-    fun openQuickEventDialog(type: EventBannerType?) {
-        hudAutoHideJob?.cancel()
-        _uiState.update { it.copy(quickEventDialogType = type) }
-        if (type == null) scheduleHudAutoHideIfLive()
+    // --- Native YouTube Account Integration ---
+
+    fun onYouTubeAccountConnecting(email: String) {
+        _uiState.update {
+            it.copy(
+                youtubeAccount = it.youtubeAccount.copy(
+                    accountEmail = email,
+                    isConnectingAccount = true,
+                    statusNote = "Verificando canal de YouTube…",
+                ),
+            )
+        }
     }
 
-    // --- Live Broadcast (YouTube RTMP) ---
+    fun onYouTubeAuthorized(email: String, accessToken: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    youtubeAccount = it.youtubeAccount.copy(
+                        accountEmail = email,
+                        accessToken = accessToken,
+                        isConnectingAccount = true,
+                        statusNote = "Obteniendo datos de tu canal…",
+                    ),
+                )
+            }
+            try {
+                val profile = youtubeApi.fetchMyChannel(accessToken)
+                _uiState.update {
+                    it.copy(
+                        youtubeAccount = YouTubeAccountState(
+                            accountEmail = email,
+                            channelTitle = profile.channelTitle,
+                            channelThumbnailUri = profile.thumbnailUrl,
+                            accessToken = accessToken,
+                            isConnectingAccount = false,
+                            statusNote = "Conectado y listo para transmitir",
+                        ),
+                    )
+                }
+                repository.saveYoutubeAccount(email, profile.channelTitle)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        youtubeAccount = YouTubeAccountState(
+                            accountEmail = email,
+                            accessToken = accessToken,
+                            isConnectingAccount = false,
+                            statusNote = e.message ?: "No se pudo consultar el canal de YouTube.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onYouTubeAuthFailed(errorMessage: String) {
+        _uiState.update {
+            it.copy(
+                youtubeAccount = it.youtubeAccount.copy(
+                    isConnectingAccount = false,
+                    statusNote = errorMessage,
+                ),
+            )
+        }
+    }
+
+    fun disconnectYouTubeAccount() {
+        viewModelScope.launch {
+            repository.saveYoutubeAccount(null, null)
+            _uiState.update {
+                it.copy(youtubeAccount = YouTubeAccountState())
+            }
+        }
+    }
+
+    // --- Live Broadcast (Native YouTube API + Hardware RTMP) ---
 
     fun toggleBroadcast() {
         val state = _uiState.value
@@ -176,15 +235,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             is StreamConnectionState.Live,
             is StreamConnectionState.Connecting,
             is StreamConnectionState.Reconnecting -> {
+                val activeToken = state.youtubeAccount.accessToken
+                val activeBroadcastId = state.youtubeAccount.activeBroadcastId
                 broadcastEngine.stopBroadcast()
-                _uiState.update { it.copy(ecoScreenActive = false, hudVisible = true) }
+                _uiState.update {
+                    it.copy(
+                        ecoScreenActive = false,
+                        hudVisible = true,
+                        youtubeAccount = it.youtubeAccount.copy(activeBroadcastId = null),
+                    )
+                }
+                if (!activeToken.isNullOrBlank() && !activeBroadcastId.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        youtubeApi.completeBroadcast(activeToken, activeBroadcastId)
+                    }
+                }
             }
             is StreamConnectionState.Idle,
             is StreamConnectionState.Error -> {
-                if (!state.streamSettings.isConfigured) {
-                    openSetupSheet(SetupTab.YOUTUBE_ECO)
-                    return
-                }
                 if (!hasNetworkConnection()) {
                     _uiState.update {
                         it.copy(
@@ -195,12 +263,61 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     return
                 }
-                broadcastEngine.setMicMuted(state.micMuted)
-                broadcastEngine.startBroadcast(
-                    settings = state.streamSettings,
-                    match = state.match,
-                    overlay = state.overlay,
+
+                val ytToken = state.youtubeAccount.accessToken
+                if (!ytToken.isNullOrBlank()) {
+                    startNativeYouTubeBroadcast(ytToken)
+                } else if (state.streamSettings.hasManualKey) {
+                    broadcastEngine.setMicMuted(false)
+                    broadcastEngine.startBroadcast(
+                        settings = state.streamSettings,
+                        match = state.match,
+                        overlay = state.overlay,
+                    )
+                } else {
+                    openSetupSheet(SetupTab.YOUTUBE_ECO)
+                }
+            }
+        }
+    }
+
+    private fun startNativeYouTubeBroadcast(accessToken: String) {
+        val state = _uiState.value
+        _uiState.update { it.copy(connectionState = StreamConnectionState.Connecting) }
+        viewModelScope.launch {
+            try {
+                val defaultTitle = "${state.match.home.name} vs ${state.match.away.name} · Sueños TV"
+                val title = state.streamSettings.broadcastTitle.ifBlank { defaultTitle }
+                val session = youtubeApi.createAndBindLiveBroadcast(
+                    accessToken = accessToken,
+                    title = title,
+                    privacy = state.streamSettings.broadcastPrivacy,
+                    preset = state.streamSettings.energyPreset,
                 )
+                val resolvedSettings = state.streamSettings.copy(
+                    rtmpUrl = session.rtmpIngestionUrl,
+                    streamKey = session.streamKey,
+                )
+                _uiState.update {
+                    it.copy(
+                        streamSettings = resolvedSettings,
+                        youtubeAccount = it.youtubeAccount.copy(activeBroadcastId = session.broadcastId),
+                    )
+                }
+                broadcastEngine.setMicMuted(false)
+                broadcastEngine.startBroadcast(
+                    settings = resolvedSettings,
+                    match = _uiState.value.match,
+                    overlay = _uiState.value.overlay,
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        connectionState = StreamConnectionState.Error(
+                            e.message ?: "No se pudo iniciar la transmisión con tu cuenta de YouTube.",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -216,13 +333,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Fútbol 7 Match Actions ---
+    // --- Match Controls (Auto-centered Goal banner on +1, open-ended ascending clock) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
+        var scoreIncreased = false
         _uiState.update { state ->
             val target = if (isHome) state.match.home else state.match.away
             val newScore = (target.score + delta).coerceIn(0, 99)
+            scoreIncreased = newScore > target.score
             val updatedMatch = if (isHome) {
                 state.match.copy(home = target.copy(score = newScore))
             } else {
@@ -230,32 +349,52 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(match = updatedMatch)
         }
-        if (delta > 0) {
-            val team = if (isHome) _uiState.value.match.home else _uiState.value.match.away
-            triggerEventBanner(
-                type = EventBannerType.GOAL,
-                title = "¡GOOOOL!",
-                subtitle = "${team.name} · ${_uiState.value.match.home.score} - ${_uiState.value.match.away.score}",
-                accentColorArgb = team.colorArgb,
+        if (scoreIncreased) {
+            val match = _uiState.value.match
+            val scorer = if (isHome) match.home else match.away
+            triggerGoalBanner(
+                teamName = scorer.name,
+                teamAbbr = scorer.abbreviation,
+                teamLogoUri = scorer.logoUri,
+                scoreLine = "${match.home.abbreviation} ${match.home.score} - ${match.away.score} ${match.away.abbreviation}",
+                accentColorArgb = scorer.colorArgb,
             )
         } else {
             pushOverlayToEncoder()
         }
     }
 
-    fun adjustFouls(isHome: Boolean, delta: Int) {
-        registerHudInteraction()
-        _uiState.update { state ->
-            val target = if (isHome) state.match.home else state.match.away
-            val newFouls = (target.fouls + delta).coerceIn(0, 20)
-            val updated = if (isHome) {
-                state.match.copy(home = target.copy(fouls = newFouls))
-            } else {
-                state.match.copy(away = target.copy(fouls = newFouls))
-            }
-            state.copy(match = updated)
-        }
+    private fun triggerGoalBanner(
+        teamName: String,
+        teamAbbr: String,
+        teamLogoUri: String?,
+        scoreLine: String,
+        accentColorArgb: Long,
+        durationMs: Long = 4_500L,
+    ) {
+        val banner = GoalBanner(
+            id = ++bannerIdCounter,
+            teamName = teamName,
+            teamAbbr = teamAbbr,
+            teamLogoUri = teamLogoUri,
+            scoreLine = scoreLine,
+            accentColorArgb = accentColorArgb,
+        )
+        _uiState.update { it.copy(match = it.match.copy(activeGoalBanner = banner)) }
         pushOverlayToEncoder()
+
+        bannerDismissJob?.cancel()
+        bannerDismissJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { state ->
+                if (state.match.activeGoalBanner?.id == banner.id) {
+                    state.copy(match = state.match.copy(activeGoalBanner = null))
+                } else {
+                    state
+                }
+            }
+            pushOverlayToEncoder()
+        }
     }
 
     fun toggleMatchClock() {
@@ -276,90 +415,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             while (isActive && _uiState.value.match.clockRunning) {
                 delay(1_000L)
                 _uiState.update { state ->
-                    val nextSec = state.match.elapsedSeconds + 1
-                    state.copy(match = state.match.copy(elapsedSeconds = nextSec))
+                    state.copy(match = state.match.copy(elapsedSeconds = state.match.elapsedSeconds + 1))
                 }
                 pushOverlayToEncoder()
             }
         }
     }
 
-    fun advancePeriod() {
-        registerHudInteraction()
-        val nextPeriod = _uiState.value.match.period.next()
-        val shouldResetClock = nextPeriod == MatchPeriod.FIRST_HALF || nextPeriod == MatchPeriod.SECOND_HALF
-        if (nextPeriod == MatchPeriod.HALFTIME || nextPeriod == MatchPeriod.FULL_TIME) {
-            matchClockJob?.cancel()
-        }
+    fun resetMatch() {
+        matchClockJob?.cancel()
+        bannerDismissJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 match = state.match.copy(
-                    period = nextPeriod,
-                    elapsedSeconds = if (shouldResetClock) 0 else state.match.elapsedSeconds,
-                    clockRunning = if (nextPeriod == MatchPeriod.HALFTIME || nextPeriod == MatchPeriod.FULL_TIME) {
-                        false
-                    } else {
-                        state.match.clockRunning
-                    },
-                    addedMinutes = if (shouldResetClock) 0 else state.match.addedMinutes,
+                    home = state.match.home.copy(score = 0),
+                    away = state.match.away.copy(score = 0),
+                    elapsedSeconds = 0,
+                    clockRunning = false,
+                    activeGoalBanner = null,
                 ),
             )
         }
-        when (nextPeriod) {
-            MatchPeriod.HALFTIME -> triggerEventBanner(
-                type = EventBannerType.HALFTIME,
-                title = "DESCANSO",
-                subtitle = "${_uiState.value.match.home.abbreviation} ${_uiState.value.match.home.score} - ${_uiState.value.match.away.score} ${_uiState.value.match.away.abbreviation}",
-                accentColorArgb = 0xFF38BDF8L,
-            )
-            MatchPeriod.FULL_TIME -> triggerEventBanner(
-                type = EventBannerType.FULLTIME,
-                title = "FINAL DEL PARTIDO",
-                subtitle = "${_uiState.value.match.home.name} ${_uiState.value.match.home.score} - ${_uiState.value.match.away.score} ${_uiState.value.match.away.name}",
-                accentColorArgb = 0xFF00E676L,
-            )
-            else -> pushOverlayToEncoder()
-        }
-    }
-
-    fun triggerEventBanner(
-        type: EventBannerType,
-        title: String,
-        subtitle: String,
-        accentColorArgb: Long,
-        durationMs: Long = 5_000L,
-    ) {
-        val banner = LiveEventBanner(
-            id = ++bannerIdCounter,
-            type = type,
-            title = title,
-            subtitle = subtitle,
-            accentColorArgb = accentColorArgb,
-        )
-        _uiState.update { it.copy(match = it.match.copy(activeBanner = banner), quickEventDialogType = null) }
-        pushOverlayToEncoder()
-
-        bannerDismissJob?.cancel()
-        bannerDismissJob = viewModelScope.launch {
-            delay(durationMs)
-            _uiState.update { state ->
-                if (state.match.activeBanner?.id == banner.id) {
-                    state.copy(match = state.match.copy(activeBanner = null))
-                } else {
-                    state
-                }
-            }
-            pushOverlayToEncoder()
-        }
-    }
-
-    fun dismissBanner() {
-        bannerDismissJob?.cancel()
-        _uiState.update { it.copy(match = it.match.copy(activeBanner = null)) }
         pushOverlayToEncoder()
     }
 
-    // --- Match Setup Updates ---
+    // --- Team & Overlay & Stream Updates ---
 
     fun updateTeam(
         isHome: Boolean,
@@ -380,103 +460,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val newMatch = if (isHome) state.match.copy(home = updated) else state.match.copy(away = updated)
             state.copy(match = newMatch)
         }
-        persistMatchConfig()
+        viewModelScope.launch { repository.saveMatchConfig(_uiState.value.match) }
         pushOverlayToEncoder()
     }
-
-    fun updateHalfDuration(minutes: Int) {
-        _uiState.update { state ->
-            state.copy(match = state.match.copy(halfDurationMinutes = minutes.coerceIn(5, 60)))
-        }
-        persistMatchConfig()
-        pushOverlayToEncoder()
-    }
-
-    fun updateClockDirection(direction: ClockDirection) {
-        _uiState.update { state ->
-            state.copy(match = state.match.copy(clockDirection = direction))
-        }
-        persistMatchConfig()
-        pushOverlayToEncoder()
-    }
-
-    fun adjustAddedMinutes(delta: Int) {
-        _uiState.update { state ->
-            val next = (state.match.addedMinutes + delta).coerceIn(0, 15)
-            state.copy(match = state.match.copy(addedMinutes = next))
-        }
-        pushOverlayToEncoder()
-    }
-
-    fun swapTeams() {
-        _uiState.update { state ->
-            state.copy(
-                match = state.match.copy(
-                    home = state.match.away,
-                    away = state.match.home,
-                ),
-            )
-        }
-        persistMatchConfig()
-        pushOverlayToEncoder()
-    }
-
-    fun resetMatch() {
-        matchClockJob?.cancel()
-        _uiState.update { state ->
-            state.copy(
-                match = state.match.copy(
-                    home = state.match.home.copy(score = 0, fouls = 0),
-                    away = state.match.away.copy(score = 0, fouls = 0),
-                    period = MatchPeriod.FIRST_HALF,
-                    elapsedSeconds = 0,
-                    clockRunning = false,
-                    addedMinutes = 0,
-                    activeBanner = null,
-                ),
-            )
-        }
-        pushOverlayToEncoder()
-    }
-
-    // --- Overlay Graphics Updates ---
 
     fun updateOverlay(transform: (OverlayConfig) -> OverlayConfig) {
-        _uiState.update { state ->
-            state.copy(overlay = transform(state.overlay))
-        }
-        viewModelScope.launch {
-            repository.saveOverlayConfig(_uiState.value.overlay)
-        }
+        _uiState.update { state -> state.copy(overlay = transform(state.overlay)) }
+        viewModelScope.launch { repository.saveOverlayConfig(_uiState.value.overlay) }
         pushOverlayToEncoder()
     }
 
     fun updateScoreboardStyle(style: ScoreboardStyle) = updateOverlay { it.copy(style = style) }
-    fun updateScoreboardPosition(position: ScoreboardPosition) = updateOverlay { it.copy(position = position) }
-    fun toggleLowerThird() {
-        registerHudInteraction()
-        updateOverlay { it.copy(showLowerThird = !it.showLowerThird) }
-    }
-
-    // --- Stream & Energy Settings ---
 
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {
-        _uiState.update { state ->
-            state.copy(streamSettings = transform(state.streamSettings))
-        }
-        viewModelScope.launch {
-            repository.saveStreamSettings(_uiState.value.streamSettings)
-        }
+        _uiState.update { state -> state.copy(streamSettings = transform(state.streamSettings)) }
+        viewModelScope.launch { repository.saveStreamSettings(_uiState.value.streamSettings) }
     }
 
     fun selectEnergyPreset(preset: EnergyPreset) = updateStreamSettings { it.copy(energyPreset = preset) }
-
-    private fun persistMatchConfig() {
-        val match = _uiState.value.match
-        viewModelScope.launch {
-            repository.saveMatchConfig(match)
-        }
-    }
+    fun selectBroadcastPrivacy(privacy: YouTubePrivacy) = updateStreamSettings { it.copy(broadcastPrivacy = privacy) }
 
     private fun pushOverlayToEncoder() {
         val s = _uiState.value

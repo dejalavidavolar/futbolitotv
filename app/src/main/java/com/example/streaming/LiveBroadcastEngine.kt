@@ -95,8 +95,8 @@ class LiveBroadcastEngine {
         currentMatch = match
         currentOverlay = overlay
 
-        if (!settings.isConfigured) {
-            _connectionState.value = StreamConnectionState.Error("Agrega tu clave de transmisión de YouTube para iniciar.")
+        if (!settings.hasManualKey) {
+            _connectionState.value = StreamConnectionState.Error("Conecta tu cuenta de YouTube o agrega tu clave RTMP para iniciar.")
             return
         }
 

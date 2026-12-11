@@ -1,12 +1,15 @@
 package com.example.ui
 
 import android.Manifest
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -50,20 +53,20 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
-import com.example.model.EventBannerType
 import com.example.model.StreamConnectionState
 import com.example.ui.components.BroadcastOverlayLayer
 import com.example.ui.components.CameraViewfinder
 import com.example.ui.components.EcoScreenBlackoutOverlay
 import com.example.ui.components.MinimalistHudLayer
-import com.example.ui.components.QuickEventDialog
 import com.example.ui.components.SetupModalSheet
-import com.example.ui.theme.CardAmber
-import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SoftSilver
 import com.example.viewmodel.StudioViewModel
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
 
 @Composable
 fun StudioScreen(
@@ -72,6 +75,8 @@ fun StudioScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
+
+    var pendingAccountEmail by remember { mutableStateOf<String?>(null) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -95,7 +100,93 @@ fun StudioScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Request camera + microphone automatically on first launch if not granted
+    // Native Google Identity consent launcher for YouTube OAuth scope
+    val youtubeConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val email = pendingAccountEmail ?: "Cuenta Google"
+        if (result.resultCode == Activity.RESULT_OK && activity != null) {
+            try {
+                val authResult = Identity.getAuthorizationClient(activity)
+                    .getAuthorizationResultFromIntent(result.data)
+                val token = authResult.accessToken
+                if (!token.isNullOrBlank()) {
+                    viewModel.onYouTubeAuthorized(email, token)
+                } else {
+                    viewModel.onYouTubeAuthFailed("No se recibió autorización de YouTube para $email.")
+                }
+            } catch (e: ApiException) {
+                viewModel.onYouTubeAuthFailed("No se pudo autorizar YouTube (código ${e.statusCode}). Puedes usar tu clave RTMP manual abajo.")
+            } catch (e: Exception) {
+                viewModel.onYouTubeAuthFailed(e.message ?: "Error al autorizar YouTube.")
+            }
+        } else {
+            viewModel.onYouTubeAuthFailed("Autorización de YouTube cancelada.")
+        }
+    }
+
+    // Native Android System Google Account Picker (lists all signed-in Google accounts on the device)
+    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank() && activity != null) {
+            pendingAccountEmail = email
+            viewModel.onYouTubeAccountConnecting(email)
+
+            val request = AuthorizationRequest.builder()
+                .setAccount(Account(email, "com.google"))
+                .setRequestedScopes(
+                    listOf(
+                        Scope("https://www.googleapis.com/auth/youtube"),
+                        Scope("https://www.googleapis.com/auth/userinfo.email"),
+                    ),
+                )
+                .build()
+
+            Identity.getAuthorizationClient(activity)
+                .authorize(request)
+                .addOnSuccessListener { authResult ->
+                    val pendingIntent = authResult.pendingIntent
+                    if (authResult.hasResolution() && pendingIntent != null) {
+                        youtubeConsentLauncher.launch(
+                            IntentSenderRequest.Builder(pendingIntent.intentSender).build(),
+                        )
+                    } else if (!authResult.accessToken.isNullOrBlank()) {
+                        viewModel.onYouTubeAuthorized(email, authResult.accessToken!!)
+                    } else {
+                        viewModel.onYouTubeAuthFailed("No se obtuvo token de acceso para $email.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    val codeNote = if (e is ApiException) " (código ${e.statusCode})" else ""
+                    viewModel.onYouTubeAuthFailed(
+                        "No se pudo conectar $email con YouTube$codeNote. Verifica Google Play Services o usa la clave RTMP manual abajo.",
+                    )
+                }
+        } else {
+            viewModel.onYouTubeAuthFailed("No se seleccionó ninguna cuenta de Google.")
+        }
+    }
+
+    fun launchNativeGoogleAccountPicker() {
+        val intent = AccountManager.newChooseAccountIntent(
+            null,
+            null,
+            arrayOf("com.google"),
+            null,
+            null,
+            null,
+            null,
+        )
+        runCatching {
+            googleAccountPickerLauncher.launch(intent)
+        }.onFailure {
+            viewModel.onYouTubeAuthFailed("No se encontraron cuentas de Google configuradas en este dispositivo.")
+        }
+    }
+
+    // Request camera + microphone automatically on first launch if needed
     LaunchedEffect(Unit) {
         if (!hasCameraPermission || !hasAudioPermission) {
             permissionLauncher.launch(
@@ -104,9 +195,10 @@ fun StudioScreen(
         }
     }
 
-    // Manage screen keep-on, Eco Screen low brightness, and optional landscape lock
-    DisposableEffect(activity, state.ecoScreenActive, state.streamSettings.lockLandscape) {
+    // Always lock to sensorLandscape, keep screen on, and drop brightness in Eco Screen mode
+    DisposableEffect(activity, state.ecoScreenActive) {
         val window = activity?.window
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (window != null) {
             val lp = window.attributes
@@ -116,13 +208,6 @@ fun StudioScreen(
                 WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
             window.attributes = lp
-        }
-        if (activity != null) {
-            activity.requestedOrientation = if (state.streamSettings.lockLandscape) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
         }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -134,13 +219,10 @@ fun StudioScreen(
         }
     }
 
-    // Back gesture smoothly exits Eco Screen, Quick Event dialog, or Setup Sheet
-    BackHandler(
-        enabled = state.ecoScreenActive || state.setupSheetTab != null || state.quickEventDialogType != null,
-    ) {
+    // Back gesture smoothly exits Eco Screen or Setup Sheet
+    BackHandler(enabled = state.ecoScreenActive || state.setupSheetTab != null) {
         when {
             state.ecoScreenActive -> viewModel.setEcoScreenActive(false)
-            state.quickEventDialogType != null -> viewModel.openQuickEventDialog(null)
             state.setupSheetTab != null -> viewModel.closeSetupSheet()
         }
     }
@@ -149,10 +231,9 @@ fun StudioScreen(
         state.connectionState is StreamConnectionState.Connecting
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Full-bleed CameraX hardware viewfinder (tap anywhere to toggle HUD)
+        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom)
         CameraViewfinder(
             hasCameraPermission = hasCameraPermission,
-            useFrontCamera = state.useFrontCamera,
             zoomRatio = state.zoomRatio,
             isStreamingActive = isStreamingActive,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
@@ -160,7 +241,7 @@ fun StudioScreen(
             onPinchZoom = { viewModel.setZoomRatio(it) },
         )
 
-        // Layer 2: Safe-area Broadcast Overlays (always clean, mirrors RTMP output)
+        // Layer 2: Broadcast TV Overlays (Scoreboard Top-Left + Watermark Top-Right + Centered Goal Banner)
         BroadcastOverlayLayer(
             match = state.match,
             overlay = state.overlay,
@@ -168,7 +249,7 @@ fun StudioScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
-        // Non-blocking compact Camera Permission CTA if denied/pending (user can still customize overlays!)
+        // Non-blocking compact Camera Permission prompt if pending
         if (!hasCameraPermission && state.hudVisible && !state.ecoScreenActive) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -225,17 +306,14 @@ fun StudioScreen(
             }
         }
 
-        // Layer 3: Tap-to-reveal Minimalist HUD
+        // Layer 3: Ultra-minimalist tap-to-reveal HUD
         MinimalistHudLayer(
             state = state,
             onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
-            onToggleMic = { viewModel.toggleMicMuted() },
-            onSwitchCamera = { viewModel.toggleCameraFacing() },
             onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
             onSelectZoom = { viewModel.setZoomRatio(it) },
             onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
             onToggleClock = { viewModel.toggleMatchClock() },
-            onAdvancePeriod = { viewModel.advancePeriod() },
             onToggleBroadcast = {
                 if (!hasCameraPermission || !hasAudioPermission) {
                     permissionLauncher.launch(
@@ -245,13 +323,11 @@ fun StudioScreen(
                     viewModel.toggleBroadcast()
                 }
             },
-            onTriggerQuickEvent = { type -> viewModel.openQuickEventDialog(type) },
-            onToggleLowerThird = { viewModel.toggleLowerThird() },
             onDismissError = { viewModel.dismissStreamError() },
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
-        // Layer 4: AMOLED Black-Out Battery Saver Overlay
+        // Layer 4: AMOLED Eco Screen Black-Out
         if (state.ecoScreenActive) {
             EcoScreenBlackoutOverlay(
                 state = state,
@@ -260,7 +336,7 @@ fun StudioScreen(
         }
     }
 
-    // Unified 3-Tab Minimalist Setup Modal Sheet
+    // Unified 4-Tab Setup Modal Sheet
     state.setupSheetTab?.let { activeTab ->
         SetupModalSheet(
             activeTab = activeTab,
@@ -270,74 +346,21 @@ fun StudioScreen(
             onUpdateTeam = { isHome, name, abbr, color, logoUri, clearLogo ->
                 viewModel.updateTeam(isHome, name, abbr, color, logoUri, clearLogo)
             },
-            onUpdateHalfDuration = { viewModel.updateHalfDuration(it) },
-            onUpdateClockDirection = { viewModel.updateClockDirection(it) },
-            onAdjustAddedMinutes = { viewModel.adjustAddedMinutes(it) },
-            onAdjustFouls = { isHome, delta -> viewModel.adjustFouls(isHome, delta) },
-            onSwapTeams = { viewModel.swapTeams() },
             onResetMatch = { viewModel.resetMatch() },
             onUpdateStyle = { viewModel.updateScoreboardStyle(it) },
-            onUpdatePosition = { viewModel.updateScoreboardPosition(it) },
             onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
             onToggleWatermark = { show -> viewModel.updateOverlay { it.copy(showWatermark = show) } },
             onUpdateWatermarkText = { txt -> viewModel.updateOverlay { it.copy(watermarkText = txt) } },
             onUpdateWatermarkLogo = { uri -> viewModel.updateOverlay { it.copy(watermarkLogoUri = uri) } },
-            onToggleSponsor = { show -> viewModel.updateOverlay { it.copy(showSponsor = show) } },
-            onUpdateSponsorText = { txt -> viewModel.updateOverlay { it.copy(sponsorText = txt) } },
-            onUpdateSponsorLogo = { uri -> viewModel.updateOverlay { it.copy(sponsorLogoUri = uri) } },
-            onToggleFouls = { show -> viewModel.updateOverlay { it.copy(showFouls = show) } },
-            onToggleLowerThird = { show -> viewModel.updateOverlay { it.copy(showLowerThird = show) } },
-            onUpdateLowerThirdText = { txt -> viewModel.updateOverlay { it.copy(lowerThirdText = txt) } },
+            onChooseYouTubeAccount = { launchNativeGoogleAccountPicker() },
+            onDisconnectYouTubeAccount = { viewModel.disconnectYouTubeAccount() },
+            onUpdateBroadcastTitle = { title -> viewModel.updateStreamSettings { it.copy(broadcastTitle = title) } },
+            onSelectBroadcastPrivacy = { privacy -> viewModel.selectBroadcastPrivacy(privacy) },
             onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
             onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
             onSelectEnergyPreset = { viewModel.selectEnergyPreset(it) },
             onToggleAutoHideHud = { auto -> viewModel.updateStreamSettings { it.copy(autoHideHud = auto) } },
-            onToggleLockLandscape = { lock -> viewModel.updateStreamSettings { it.copy(lockLandscape = lock) } },
             onStartBroadcast = { viewModel.toggleBroadcast() },
-        )
-    }
-
-    // Fast 1-second Quick Event Dialog (Goal / Yellow Card / Red Card)
-    state.quickEventDialogType?.let { eventType ->
-        QuickEventDialog(
-            eventType = eventType,
-            match = state.match,
-            onDismiss = { viewModel.openQuickEventDialog(null) },
-            onConfirm = { isHome, playerLabel ->
-                val team = if (isHome) state.match.home else state.match.away
-                when (eventType) {
-                    EventBannerType.GOAL -> {
-                        viewModel.adjustScore(isHome, 1)
-                        if (playerLabel.isNotBlank()) {
-                            val updatedHome = state.match.home.score + if (isHome) 1 else 0
-                            val updatedAway = state.match.away.score + if (!isHome) 1 else 0
-                            viewModel.triggerEventBanner(
-                                type = EventBannerType.GOAL,
-                                title = "¡GOOOOL! · ${team.abbreviation}",
-                                subtitle = "$playerLabel  ·  $updatedHome - $updatedAway",
-                                accentColorArgb = team.colorArgb,
-                            )
-                        }
-                    }
-                    EventBannerType.YELLOW_CARD -> {
-                        viewModel.triggerEventBanner(
-                            type = EventBannerType.YELLOW_CARD,
-                            title = "TARJETA AMARILLA",
-                            subtitle = if (playerLabel.isNotBlank()) "${team.name} · $playerLabel" else team.name,
-                            accentColorArgb = 0xFFFFC107L,
-                        )
-                    }
-                    EventBannerType.RED_CARD -> {
-                        viewModel.triggerEventBanner(
-                            type = EventBannerType.RED_CARD,
-                            title = "TARJETA ROJA",
-                            subtitle = if (playerLabel.isNotBlank()) "${team.name} · $playerLabel" else team.name,
-                            accentColorArgb = 0xFFFF2D55L,
-                        )
-                    }
-                    else -> viewModel.openQuickEventDialog(null)
-                }
-            },
         )
     }
 }

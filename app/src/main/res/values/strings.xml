@@ -2,112 +2,84 @@
     <string name="app_name">Sueños TV</string>
 
     <!-- Broadcast status -->
-    <string name="status_ready">LISTO</string>
     <string name="status_connecting">CONECTANDO…</string>
     <string name="status_live">EN VIVO</string>
-    <string name="status_reconnecting">RECONECTANDO…</string>
-    <string name="status_error">ERROR</string>
 
     <!-- Main actions -->
     <string name="action_go_live">Transmitir</string>
     <string name="action_stop_live">Detener</string>
     <string name="action_settings">Ajustes</string>
     <string name="action_eco_screen">Pantalla Eco</string>
-    <string name="action_switch_camera">Cambiar cámara</string>
-    <string name="action_mute_mic">Silenciar micrófono</string>
-    <string name="action_unmute_mic">Activar micrófono</string>
     <string name="action_play_clock">Iniciar reloj</string>
     <string name="action_pause_clock">Pausar reloj</string>
-    <string name="action_next_period">Cambiar tiempo</string>
     <string name="action_close">Cerrar</string>
     <string name="action_grant_camera">Activar cámara y audio</string>
-    <string name="action_retry">Reintentar</string>
     <string name="action_configure_youtube">Configurar YouTube</string>
     <string name="action_paste">Pegar</string>
     <string name="action_reset_match">Reiniciar partido</string>
-    <string name="action_swap_teams">Invertir lados</string>
-    <string name="action_pick_logo">Elegir imagen</string>
     <string name="action_remove_logo">Quitar</string>
 
     <!-- HUD hints & Eco mode -->
     <string name="hint_tap_for_controls">Toca la pantalla para mostrar controles</string>
-    <string name="hint_tap_to_hide">Toca el fondo para ocultar controles</string>
     <string name="eco_mode_title">Modo Pantalla Eco</string>
-    <string name="eco_mode_subtitle">Transmitiendo con brillo mínimo para ahorrar batería</string>
     <string name="eco_mode_unlock">Toca dos veces o mantén presionado para volver</string>
-    <string name="thermal_warning">Temperatura elevada (%1$d°C). Recomendamos modo Eco y Pantalla Eco.</string>
 
-    <!-- Quick events -->
-    <string name="event_goal">Gol</string>
-    <string name="event_yellow_card">Amarilla</string>
-    <string name="event_red_card">Roja</string>
-    <string name="event_ticker">Zócalo</string>
+    <!-- Goal alert -->
     <string name="banner_goal_title">¡GOOOOL!</string>
-    <string name="banner_yellow_card_title">TARJETA AMARILLA</string>
-    <string name="banner_red_card_title">TARJETA ROJA</string>
-    <string name="banner_halftime_title">DESCANSO</string>
-    <string name="banner_fulltime_title">FINAL DEL PARTIDO</string>
 
-    <!-- Setup tabs -->
+    <!-- Setup tabs (4 clean tabs) -->
     <string name="tab_match">Partido</string>
     <string name="tab_graphics">Gráficos</string>
     <string name="tab_youtube">YouTube &amp; Eco</string>
+    <string name="tab_my_team">Mi equipo</string>
 
-    <!-- Match settings -->
-    <string name="section_teams">Equipos · Fútbol 7</string>
-    <string name="label_home_team">Local</string>
-    <string name="label_away_team">Visitante</string>
+    <!-- Team / Match settings -->
+    <string name="section_rival_team">Equipo rival</string>
+    <string name="section_my_team">Configuración de mi equipo (Local)</string>
+    <string name="subtitle_my_team">Esta información se guarda fija para todos tus partidos.</string>
+    <string name="label_home_team">Mi equipo</string>
+    <string name="label_away_team">Rival</string>
     <string name="label_team_name">Nombre</string>
     <string name="label_team_abbr">Sigla (3 letras)</string>
-    <string name="label_team_color">Color de camiseta</string>
-    <string name="section_clock">Reloj del partido</string>
-    <string name="label_half_duration">Duración por tiempo</string>
-    <string name="label_count_mode">Dirección del reloj</string>
-    <string name="mode_count_up">Ascendente (00:00 →)</string>
-    <string name="mode_count_down">Regresivo (→ 00:00)</string>
-    <string name="label_added_time">Tiempo añadido</string>
 
     <!-- Graphics settings -->
-    <string name="section_scoreboard_style">Estilo de marcador</string>
-    <string name="style_modern">Moderno</string>
-    <string name="style_minimal">Minimal</string>
-    <string name="style_classic">Clásico TV</string>
-    <string name="section_scoreboard_position">Posición del marcador</string>
-    <string name="pos_top_left">Arriba izq.</string>
-    <string name="pos_top_center">Arriba centro</string>
-    <string name="pos_bottom_left">Abajo izq.</string>
-    <string name="pos_bottom_center">Abajo centro</string>
+    <string name="section_scoreboard_style">Estilo de marcador TV</string>
+    <string name="style_tnt">TNT Sports</string>
+    <string name="style_espn">ESPN</string>
+    <string name="style_fox">Fox Sports</string>
+    <string name="style_laliga">LaLiga</string>
+    <string name="style_premier">Premier League</string>
+    <string name="style_calcio">Calcio (Serie A)</string>
     <string name="section_overlays">Superposiciones</string>
     <string name="label_watermark">Marca de canal</string>
     <string name="label_watermark_text">Texto del canal</string>
-    <string name="label_sponsor">Patrocinador / Escudo</string>
-    <string name="label_sponsor_text">Texto de patrocinador</string>
-    <string name="label_show_fouls">Mostrar faltas (Fútbol 7)</string>
-    <string name="label_lower_third">Zócalo informativo inferior</string>
-    <string name="label_lower_third_hint">Ej: Liga Nocturna · Fecha 5 · Cancha 2</string>
 
     <!-- YouTube & Eco settings -->
-    <string name="section_youtube_rtmp">Conexión YouTube Live (RTMP)</string>
+    <string name="section_youtube_native">Cuenta de YouTube</string>
+    <string name="action_connect_youtube_account">Elegir cuenta de Google del dispositivo</string>
+    <string name="action_change_youtube_account">Cambiar cuenta</string>
+    <string name="action_disconnect_youtube">Desconectar</string>
+    <string name="label_broadcast_title">Título de la transmisión</string>
+    <string name="label_broadcast_privacy">Privacidad en YouTube</string>
+    <string name="privacy_public">Público</string>
+    <string name="privacy_unlisted">No listado</string>
+    <string name="privacy_private">Privado</string>
+    <string name="label_manual_rtmp_toggle">Configuración manual por clave RTMP</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
     <string name="placeholder_stream_key">xxxx-xxxx-xxxx-xxxx-xxxx</string>
-    <string name="youtube_help_title">¿Dónde encuentro mi clave en YouTube?</string>
-    <string name="youtube_help_body">1. Abre studio.youtube.com desde tu PC o navegador.\n2. Toca Crear → Transmitir en vivo.\n3. Copia la Clave de transmisión (RTMP) y pégala aquí.\n4. Recomendación: activa latencia baja en YouTube Studio.</string>
     <string name="section_energy_profile">Perfil de video y batería</string>
     <string name="preset_eco_title">Eco · +45% batería</string>
-    <string name="preset_eco_desc">720p · 30 fps · 2.2 Mbps · Ideal partidos 50–60 min</string>
+    <string name="preset_eco_desc">720p · 30 fps · 2.2 Mbps · Ideal partidos largos</string>
     <string name="preset_balanced_title">Equilibrado</string>
     <string name="preset_balanced_desc">720p · 30 fps · 3.5 Mbps · Buena nitidez y autonomía</string>
     <string name="preset_hd_title">Full HD</string>
     <string name="preset_hd_desc">1080p · 30 fps · 5.0 Mbps · Mejor con batería externa</string>
-    <string name="section_behavior">Comportamiento minimalista</string>
+    <string name="section_behavior">Interfaz en directo</string>
     <string name="label_auto_hide_hud">Ocultar controles automáticamente al transmitir</string>
-    <string name="label_landscape_lock">Bloquear cámara en horizontal (trípode)</string>
 
     <!-- Errors & permissions -->
     <string name="camera_permission_title">Cámara lista para el partido</string>
     <string name="camera_permission_desc">Activa la cámara y el micrófono para ver la cancha en vivo y transmitir a YouTube con tu marcador.</string>
-    <string name="error_missing_stream_key">Agrega tu clave de transmisión de YouTube para iniciar el directo.</string>
     <string name="error_no_network">Sin conexión a internet. Verifica tus datos móviles o Wi-Fi.</string>
-    <string name="error_camera_unavailable">Cámara no disponible en este dispositivo. Mostrando vista previa de cancha.</string>
 </resources>
