@@ -18,7 +18,6 @@ import com.example.model.StudioUiState
 import com.example.model.YouTubeAccountState
 import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
-import com.example.system.DeviceHealthMonitor
 import com.example.youtube.YouTubeLiveApiClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,7 +32,6 @@ import kotlinx.coroutines.launch
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = StudioPreferencesRepository(application)
-    private val healthMonitor = DeviceHealthMonitor(application)
     private val youtubeApi = YouTubeLiveApiClient()
     val broadcastEngine = LiveBroadcastEngine()
 
@@ -65,12 +63,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             pushOverlayToEncoder()
-        }
-
-        viewModelScope.launch {
-            healthMonitor.observeHealth().collect { health ->
-                _uiState.update { it.copy(deviceHealth = health) }
-            }
         }
 
         viewModelScope.launch {

@@ -142,13 +142,6 @@ sealed interface StreamConnectionState {
     data class Error(val message: String) : StreamConnectionState
 }
 
-data class DeviceHealthState(
-    val batteryPercent: Int = 100,
-    val isCharging: Boolean = false,
-    val temperatureCelsius: Int = 30,
-    val isThermalHot: Boolean = false,
-)
-
 enum class SetupTab {
     MATCH,
     GRAPHICS,
@@ -162,7 +155,6 @@ data class StudioUiState(
     val streamSettings: StreamSettings = StreamSettings(),
     val youtubeAccount: YouTubeAccountState = YouTubeAccountState(),
     val connectionState: StreamConnectionState = StreamConnectionState.Idle,
-    val deviceHealth: DeviceHealthState = DeviceHealthState(),
     val hudVisible: Boolean = true,
     val ecoScreenActive: Boolean = false,
     val zoomRatio: Float = 1.0f,
