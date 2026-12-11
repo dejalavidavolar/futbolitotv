@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,19 +21,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
@@ -42,6 +37,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -77,24 +73,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.GoalAudioClip
 import com.example.model.SetupTab
+import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
 import com.example.model.TeamInfo
 import com.example.model.VideoProfile
-import com.example.model.YouTubePrivacy
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianBlack
@@ -104,7 +99,6 @@ import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SoftSilver
 import com.example.ui.theme.TelemetryMonoFont
-import com.example.youtube.YouTubeAccountAuthHelper
 import kotlin.math.roundToInt
 
 private enum class ImagePickTarget {
@@ -115,9 +109,9 @@ private enum class ImagePickTarget {
 
 /**
  * Clean 4-tab unified Setup Sheet:
- * 1. Partido (Rival with 2 colors + Reiniciar partido)
- * 2. Gráficos (Configurable-size Champions scoreboard + Configurable-size transparent watermark icon)
- * 3. YouTube (Native Google account + SHA-1 diagnostics + Manual RTMP + 4 Video Profiles)
+ * 1. Partido (Rival with 2 colors + Stadium + Reiniciar partido)
+ * 2. Gráficos (Champions scoreboard + Movable watermark + Auto goal replay + Random goal audios)
+ * 3. YouTube (Direct RTMP + Upload Speed Test with Recommended Mode + 4 Video Profiles + Local Video Saving)
  * 4. Mi equipo (Persistent Home team with 2 colors + Emblem)
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,13 +145,13 @@ fun SetupModalSheet(
     onAddGoalAudioClips: (List<Uri>) -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
-    onChooseYouTubeAccount: () -> Unit,
-    onDisconnectYouTubeAccount: () -> Unit,
-    onUpdateBroadcastTitle: (String) -> Unit,
-    onSelectBroadcastPrivacy: (YouTubePrivacy) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
+    onRunConnectionTest: () -> Unit,
+    onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
+    onToggleSaveRecording: (Boolean) -> Unit,
+    onToggleLocalRecording: () -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
@@ -309,13 +303,16 @@ fun SetupModalSheet(
                     )
                     SetupTab.YOUTUBE_ECO -> YoutubeSetupTab(
                         state = state,
-                        onChooseYouTubeAccount = onChooseYouTubeAccount,
-                        onDisconnectYouTubeAccount = onDisconnectYouTubeAccount,
-                        onUpdateBroadcastTitle = onUpdateBroadcastTitle,
-                        onSelectBroadcastPrivacy = onSelectBroadcastPrivacy,
                         onUpdateRtmpUrl = onUpdateRtmpUrl,
                         onUpdateStreamKey = onUpdateStreamKey,
+                        onRunConnectionTest = onRunConnectionTest,
+                        onApplyRecommendedProfile = onApplyRecommendedProfile,
                         onSelectVideoProfile = onSelectVideoProfile,
+                        onToggleSaveRecording = onToggleSaveRecording,
+                        onToggleLocalRecording = {
+                            onDismiss()
+                            onToggleLocalRecording()
+                        },
                         onToggleAutoHideHud = onToggleAutoHideHud,
                         onStartBroadcast = {
                             onDismiss()
@@ -650,7 +647,7 @@ private fun GraphicsSetupTab(
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_overlays))
 
-    // Transparent Icon-Only Channel Watermark + size slider
+    // Transparent Icon-Only Channel Watermark + size & position sliders
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
@@ -736,7 +733,7 @@ private fun GraphicsSetupTab(
                     )
                 }
 
-                // Watermark horizontal (X) & vertical (Y) position sliders + fine directional nudges
+                // Watermark horizontal (X) & vertical (Y) position sliders
                 val posXPct = (state.overlay.watermarkOffsetX * 100f).roundToInt()
                 val posYPct = (state.overlay.watermarkOffsetY * 100f).roundToInt()
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -975,291 +972,232 @@ private fun GraphicsSetupTab(
 @Composable
 private fun YoutubeSetupTab(
     state: StudioUiState,
-    onChooseYouTubeAccount: () -> Unit,
-    onDisconnectYouTubeAccount: () -> Unit,
-    onUpdateBroadcastTitle: (String) -> Unit,
-    onSelectBroadcastPrivacy: (YouTubePrivacy) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
+    onRunConnectionTest: () -> Unit,
+    onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
+    onToggleSaveRecording: (Boolean) -> Unit,
+    onToggleLocalRecording: () -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
-    var manualExpanded by remember { mutableStateOf(state.streamSettings.hasManualKey && !state.youtubeAccount.isConnected) }
-    val appSha1 = remember(context) { YouTubeAccountAuthHelper.getAppSigningSha1(context) }
 
-    SectionTitle(stringResource(R.string.section_youtube_native))
+    val liveState = state.connectionState as? StreamConnectionState.Live
+    val isLiveRtmp = liveState != null && !liveState.isLocalOnly
+    val isLocalRecording = liveState != null && liveState.isLocalOnly
+    val isBusy = state.connectionState is StreamConnectionState.Live ||
+        state.connectionState is StreamConnectionState.Connecting ||
+        state.connectionState is StreamConnectionState.Reconnecting
 
-    // Native Device Google Account -> YouTube Channel integration card
+    // 1. Direct RTMP Streaming Card
+    SectionTitle(stringResource(R.string.section_rtmp_stream))
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
         border = BorderStroke(
             1.dp,
-            if (state.youtubeAccount.isConnected) PitchEmerald.copy(alpha = 0.5f) else SlateOutline,
+            if (isLiveRtmp) LiveCrimson.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.7f),
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-            if (state.youtubeAccount.isConnected) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        if (state.youtubeAccount.channelThumbnailUri != null) {
-                            AsyncImage(
-                                model = state.youtubeAccount.channelThumbnailUri,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(38.dp).clip(CircleShape),
-                            )
-                        } else {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.streamSettings.rtmpUrl == StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
+                    onClick = { onUpdateRtmpUrl(StreamSettings.DEFAULT_YOUTUBE_RTMP_URL) },
+                    label = { Text("YouTube RTMP") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
+                        selectedLabelColor = PitchEmerald,
+                    ),
+                )
+                FilterChip(
+                    selected = state.streamSettings.rtmpUrl == StreamSettings.SECURE_YOUTUBE_RTMPS_URL,
+                    onClick = { onUpdateRtmpUrl(StreamSettings.SECURE_YOUTUBE_RTMPS_URL) },
+                    label = { Text("YouTube RTMPS") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
+                        selectedLabelColor = PitchEmerald,
+                    ),
+                )
+            }
+
+            OutlinedTextField(
+                value = state.streamSettings.rtmpUrl,
+                onValueChange = onUpdateRtmpUrl,
+                label = { Text(stringResource(R.string.label_rtmp_url)) },
+                singleLine = true,
+                colors = studioTextFieldColors(),
+                modifier = Modifier.fillMaxWidth().testTag("rtmp_url_input"),
+            )
+
+            OutlinedTextField(
+                value = state.streamSettings.streamKey,
+                onValueChange = onUpdateStreamKey,
+                label = { Text(stringResource(R.string.label_stream_key)) },
+                placeholder = { Text(stringResource(R.string.placeholder_stream_key)) },
+                singleLine = true,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    Row {
+                        IconButton(onClick = { showKey = !showKey }) {
                             Icon(
-                                imageVector = Icons.Filled.AccountCircle,
+                                imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                 contentDescription = null,
+                                tint = SoftSilver,
+                            )
+                        }
+                        IconButton(onClick = {
+                            clipboard.getText()?.text?.trim()?.let { onUpdateStreamKey(it) }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = stringResource(R.string.action_paste),
                                 tint = PitchEmerald,
-                                modifier = Modifier.size(38.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = state.youtubeAccount.channelTitle ?: "Canal de YouTube",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = state.youtubeAccount.accountEmail.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PitchEmerald,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = onChooseYouTubeAccount,
-                            border = BorderStroke(1.dp, SlateOutline),
-                            modifier = Modifier.height(38.dp),
-                        ) {
-                            Text(stringResource(R.string.action_change_youtube_account))
-                        }
-                        OutlinedButton(
-                            onClick = onDisconnectYouTubeAccount,
-                            border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.4f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
-                            modifier = Modifier.height(38.dp),
-                        ) {
-                            Text(stringResource(R.string.action_disconnect_youtube))
-                        }
-                    }
-                }
+                },
+                colors = studioTextFieldColors(),
+                modifier = Modifier.fillMaxWidth().testTag("stream_key_input"),
+            )
 
-                OutlinedTextField(
-                    value = state.streamSettings.broadcastTitle,
-                    onValueChange = onUpdateBroadcastTitle,
-                    label = { Text(stringResource(R.string.label_broadcast_title)) },
-                    placeholder = { Text("${state.match.home.name} vs ${state.match.away.name} · Sueños TV") },
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Text(
-                    text = stringResource(R.string.label_broadcast_privacy),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedSlate,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        YouTubePrivacy.PUBLIC to stringResource(R.string.privacy_public),
-                        YouTubePrivacy.UNLISTED to stringResource(R.string.privacy_unlisted),
-                        YouTubePrivacy.PRIVATE to stringResource(R.string.privacy_private),
-                    ).forEach { (privacy, label) ->
-                        FilterChip(
-                            selected = state.streamSettings.broadcastPrivacy == privacy,
-                            onClick = { onSelectBroadcastPrivacy(privacy) },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
-                                selectedLabelColor = PitchEmerald,
-                            ),
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onStartBroadcast,
-                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = ObsidianBlack),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sheet_go_live_button"),
-                ) {
-                    Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_go_live), fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = onChooseYouTubeAccount,
-                    enabled = !state.youtubeAccount.isConnectingAccount,
-                    colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = ObsidianBlack),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("choose_youtube_account_button"),
-                ) {
-                    if (state.youtubeAccount.isConnectingAccount) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianBlack)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Conectando cuenta…", fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_connect_youtube_account),
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-
-                if (!state.youtubeAccount.statusNote.isNullOrBlank()) {
-                    Text(
-                        text = state.youtubeAccount.statusNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftSilver,
-                    )
-                }
-
-                // Exact SHA-1 & Package Copy card when Play Services returns code 8 / 10 on sideloaded builds
-                if (state.youtubeAccount.needsSignatureSetup && !appSha1.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ObsidianBlack,
-                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(12.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.oauth_sha_card_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = PitchEmerald,
-                            )
-                            CopyableDiagnosticRow(
-                                label = "Paquete",
-                                value = context.packageName,
-                                onCopy = { clipboard.setText(AnnotatedString(context.packageName)) },
-                            )
-                            CopyableDiagnosticRow(
-                                label = "SHA-1",
-                                value = appSha1,
-                                onCopy = { clipboard.setText(AnnotatedString(appSha1)) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Discreet collapsible manual RTMP fallback
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { manualExpanded = !manualExpanded }
-                    .padding(vertical = 4.dp),
+            Button(
+                onClick = onStartBroadcast,
+                enabled = isLiveRtmp || (!isLocalRecording && state.streamSettings.hasManualKey),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isLiveRtmp) LiveCrimson else PitchEmerald,
+                    contentColor = if (isLiveRtmp) Color.White else ObsidianBlack,
+                    disabledContainerColor = SlateOutline.copy(alpha = 0.35f),
+                    disabledContentColor = MutedSlate,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sheet_go_live_button"),
             ) {
-                Text(
-                    text = stringResource(R.string.label_manual_rtmp_toggle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedSlate,
-                )
                 Icon(
-                    imageVector = if (manualExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    imageVector = if (isLiveRtmp) Icons.Filled.Stop else Icons.Filled.LiveTv,
                     contentDescription = null,
-                    tint = MutedSlate,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(if (isLiveRtmp) R.string.action_stop_live else R.string.action_go_live),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    // 2. Real Upload Connection Speed Test + Recommended Stream Mode
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_connection_test))
+
+    val test = state.connectionTest
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(
+            1.dp,
+            if (test.recommendedProfile != null) PitchEmerald.copy(alpha = 0.45f) else SlateOutline.copy(alpha = 0.7f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            OutlinedButton(
+                onClick = onRunConnectionTest,
+                enabled = !test.isTesting,
+                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("run_speed_test_button"),
+            ) {
+                if (test.isTesting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = PitchEmerald,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(stringResource(R.string.action_testing_connection), fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_run_speed_test), fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (!test.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = test.errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LiveCrimson,
                 )
             }
 
-            AnimatedVisibility(visible = manualExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.streamSettings.rtmpUrl == StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
-                            onClick = { onUpdateRtmpUrl(StreamSettings.DEFAULT_YOUTUBE_RTMP_URL) },
-                            label = { Text("YouTube RTMP") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
-                                selectedLabelColor = PitchEmerald,
-                            ),
-                        )
-                        FilterChip(
-                            selected = state.streamSettings.rtmpUrl == StreamSettings.SECURE_YOUTUBE_RTMPS_URL,
-                            onClick = { onUpdateRtmpUrl(StreamSettings.SECURE_YOUTUBE_RTMPS_URL) },
-                            label = { Text("YouTube RTMPS") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
-                                selectedLabelColor = PitchEmerald,
-                            ),
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = state.streamSettings.rtmpUrl,
-                        onValueChange = onUpdateRtmpUrl,
-                        label = { Text(stringResource(R.string.label_rtmp_url)) },
-                        singleLine = true,
-                        colors = studioTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("rtmp_url_input"),
+            val measuredMbps = test.uploadMbps
+            val recommended = test.recommendedProfile
+            if (measuredMbps != null && recommended != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SpeedMetricBox(
+                        label = stringResource(R.string.label_upload_speed),
+                        value = "%.1f Mbps".format(measuredMbps),
+                        modifier = Modifier.weight(1f),
                     )
-
-                    OutlinedTextField(
-                        value = state.streamSettings.streamKey,
-                        onValueChange = onUpdateStreamKey,
-                        label = { Text(stringResource(R.string.label_stream_key)) },
-                        placeholder = { Text(stringResource(R.string.placeholder_stream_key)) },
-                        singleLine = true,
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            Row {
-                                IconButton(onClick = { showKey = !showKey }) {
-                                    Icon(
-                                        imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = null,
-                                        tint = SoftSilver,
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    clipboard.getText()?.text?.trim()?.let { onUpdateStreamKey(it) }
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentPaste,
-                                        contentDescription = stringResource(R.string.action_paste),
-                                        tint = PitchEmerald,
-                                    )
-                                }
-                            }
-                        },
-                        colors = studioTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("stream_key_input"),
+                    SpeedMetricBox(
+                        label = stringResource(R.string.label_latency),
+                        value = if ((test.latencyMs ?: 0) > 0) "${test.latencyMs} ms" else "—",
+                        modifier = Modifier.weight(1f),
                     )
+                }
 
-                    if (state.streamSettings.hasManualKey && !state.youtubeAccount.isConnected) {
+                val isAlreadyApplied = state.streamSettings.videoProfile == recommended
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PitchEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.label_recommended_mode),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftSilver,
+                            )
+                            Text(
+                                text = videoProfileLabel(recommended),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PitchEmerald,
+                            )
+                        }
                         Button(
-                            onClick = onStartBroadcast,
-                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = ObsidianBlack),
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            onClick = onApplyRecommendedProfile,
+                            enabled = !isAlreadyApplied,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PitchEmerald,
+                                contentColor = ObsidianBlack,
+                                disabledContainerColor = PitchEmerald.copy(alpha = 0.20f),
+                                disabledContentColor = PitchEmerald,
+                            ),
+                            modifier = Modifier.height(40.dp).testTag("apply_recommended_profile_button"),
                         ) {
-                            Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.action_go_live), fontWeight = FontWeight.Bold)
+                            if (isAlreadyApplied) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Activo", fontWeight = FontWeight.Bold)
+                            } else {
+                                Text(stringResource(R.string.action_apply_recommended), fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1267,16 +1205,17 @@ private fun YoutubeSetupTab(
         }
     }
 
+    // 3. 4 Explicit Video Profiles (720p 30/60, 1080p 30/60) with Recommended Badge
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_video_profile))
 
-    // 4 explicit video profiles: 720p 30fps, 720p 60fps, 1080p 30fps, 1080p 60fps
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             VideoProfileCard(
                 title = stringResource(R.string.profile_720_30_title),
                 subtitle = stringResource(R.string.profile_720_30_desc),
                 selected = state.streamSettings.videoProfile == VideoProfile.HD_720_30,
+                isRecommended = test.recommendedProfile == VideoProfile.HD_720_30,
                 tag = "profile_720_30",
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectVideoProfile(VideoProfile.HD_720_30) },
@@ -1285,6 +1224,7 @@ private fun YoutubeSetupTab(
                 title = stringResource(R.string.profile_720_60_title),
                 subtitle = stringResource(R.string.profile_720_60_desc),
                 selected = state.streamSettings.videoProfile == VideoProfile.HD_720_60,
+                isRecommended = test.recommendedProfile == VideoProfile.HD_720_60,
                 tag = "profile_720_60",
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectVideoProfile(VideoProfile.HD_720_60) },
@@ -1295,6 +1235,7 @@ private fun YoutubeSetupTab(
                 title = stringResource(R.string.profile_1080_30_title),
                 subtitle = stringResource(R.string.profile_1080_30_desc),
                 selected = state.streamSettings.videoProfile == VideoProfile.FHD_1080_30,
+                isRecommended = test.recommendedProfile == VideoProfile.FHD_1080_30,
                 tag = "profile_1080_30",
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_30) },
@@ -1303,6 +1244,7 @@ private fun YoutubeSetupTab(
                 title = stringResource(R.string.profile_1080_60_title),
                 subtitle = stringResource(R.string.profile_1080_60_desc),
                 selected = state.streamSettings.videoProfile == VideoProfile.FHD_1080_60,
+                isRecommended = test.recommendedProfile == VideoProfile.FHD_1080_60,
                 tag = "profile_1080_60",
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_60) },
@@ -1310,6 +1252,60 @@ private fun YoutubeSetupTab(
         }
     }
 
+    // 4. Local Device Video Saving (Simultaneous MP4 Copy + Standalone Offline Recording)
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_local_recording))
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(
+            1.dp,
+            if (isLocalRecording) LiveCrimson.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.7f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_save_recording),
+                checked = state.streamSettings.saveRecordingToDevice,
+                onCheckedChange = onToggleSaveRecording,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_save_recording),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
+            OutlinedButton(
+                onClick = onToggleLocalRecording,
+                enabled = isLocalRecording || !isBusy,
+                border = BorderStroke(
+                    1.dp,
+                    if (isLocalRecording) LiveCrimson else PitchEmerald.copy(alpha = 0.7f),
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (isLocalRecording) LiveCrimson else PitchEmerald,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("toggle_local_recording_button"),
+            ) {
+                Icon(
+                    imageVector = if (isLocalRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                    contentDescription = null,
+                    tint = if (isLocalRecording) LiveCrimson else LiveCrimson,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (isLocalRecording) R.string.action_stop_recording else R.string.action_record_local,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    // 5. HUD Auto-hide
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_behavior))
 
@@ -1321,33 +1317,36 @@ private fun YoutubeSetupTab(
 }
 
 @Composable
-private fun CopyableDiagnosticRow(
+private fun videoProfileLabel(profile: VideoProfile): String = when (profile) {
+    VideoProfile.HD_720_30 -> stringResource(R.string.profile_720_30_title)
+    VideoProfile.HD_720_60 -> stringResource(R.string.profile_720_60_title)
+    VideoProfile.FHD_1080_30 -> stringResource(R.string.profile_1080_30_title)
+    VideoProfile.FHD_1080_60 -> stringResource(R.string.profile_1080_60_title)
+}
+
+@Composable
+private fun SpeedMetricBox(
     label: String,
     value: String,
-    onCopy: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth(),
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianBlack,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.5f)),
+        modifier = modifier,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
             Text(text = label, style = MaterialTheme.typography.labelSmall, color = MutedSlate)
             Text(
                 text = value,
                 fontFamily = TelemetryMonoFont,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
                 color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
-            Icon(
-                imageVector = Icons.Filled.ContentCopy,
-                contentDescription = stringResource(R.string.action_copy),
-                tint = PitchEmerald,
-                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -1358,6 +1357,7 @@ private fun VideoProfileCard(
     title: String,
     subtitle: String,
     selected: Boolean,
+    isRecommended: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -1399,6 +1399,21 @@ private fun VideoProfileCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isRecommended) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PitchEmerald.copy(alpha = 0.18f),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.badge_recommended),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PitchEmerald,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
             if (selected) {
                 Icon(

@@ -37,11 +37,13 @@ enum class VideoProfile(
     ),
 }
 
-enum class YouTubePrivacy(val apiValue: String) {
-    PUBLIC("public"),
-    UNLISTED("unlisted"),
-    PRIVATE("private"),
-}
+data class ConnectionTestState(
+    val isTesting: Boolean = false,
+    val uploadMbps: Float? = null,
+    val latencyMs: Int? = null,
+    val recommendedProfile: VideoProfile? = null,
+    val errorMessage: String? = null,
+)
 
 data class GoalAudioClip(
     val id: String,
@@ -65,22 +67,12 @@ data class MatchIntroBanner(
     val stadiumName: String,
 )
 
-data class ReplayCapturedFrame(
-    val timestampMs: Long,
-    val jpegBytes: ByteArray,
-)
-
 sealed interface ReplayPlaybackState {
     data object Idle : ReplayPlaybackState
     data class PlayingMp4(
         val id: Long,
         val filePath: String,
         val durationMs: Long,
-    ) : ReplayPlaybackState
-
-    data class PlayingFrames(
-        val id: Long,
-        val frames: List<ReplayCapturedFrame>,
     ) : ReplayPlaybackState
 }
 
@@ -139,26 +131,11 @@ data class OverlayConfig(
     val goalReplayDurationSec: Int = 12,
 )
 
-data class YouTubeAccountState(
-    val accountEmail: String? = null,
-    val channelTitle: String? = null,
-    val channelThumbnailUri: String? = null,
-    val accessToken: String? = null,
-    val isConnectingAccount: Boolean = false,
-    val activeBroadcastId: String? = null,
-    val statusNote: String? = null,
-    val needsSignatureSetup: Boolean = false,
-) {
-    val isConnected: Boolean
-        get() = !accountEmail.isNullOrBlank() && !accessToken.isNullOrBlank()
-}
-
 data class StreamSettings(
     val rtmpUrl: String = DEFAULT_YOUTUBE_RTMP_URL,
     val streamKey: String = "",
-    val broadcastTitle: String = "",
-    val broadcastPrivacy: YouTubePrivacy = YouTubePrivacy.PUBLIC,
     val videoProfile: VideoProfile = VideoProfile.HD_720_30,
+    val saveRecordingToDevice: Boolean = false,
     val autoHideHud: Boolean = true,
 ) {
     val hasManualKey: Boolean
@@ -184,6 +161,8 @@ sealed interface StreamConnectionState {
         val bitrateKbps: Int = 0,
         val fps: Int = 0,
         val droppedFrames: Int = 0,
+        val isLocalOnly: Boolean = false,
+        val isSavingToDevice: Boolean = false,
     ) : StreamConnectionState
 
     data class Reconnecting(val attempt: Int) : StreamConnectionState
@@ -201,8 +180,9 @@ data class StudioUiState(
     val match: MatchState = MatchState(),
     val overlay: OverlayConfig = OverlayConfig(),
     val streamSettings: StreamSettings = StreamSettings(),
-    val youtubeAccount: YouTubeAccountState = YouTubeAccountState(),
+    val connectionTest: ConnectionTestState = ConnectionTestState(),
     val connectionState: StreamConnectionState = StreamConnectionState.Idle,
+    val lastSavedRecordingMessage: String? = null,
     val hudVisible: Boolean = true,
     val ecoScreenActive: Boolean = false,
     val zoomRatio: Float = 1.0f,

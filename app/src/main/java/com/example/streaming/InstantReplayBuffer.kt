@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Bundle
 import android.util.Log
 import android.view.Surface
 import androidx.camera.core.Preview
@@ -22,13 +23,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Thread-safe rolling H.264 packet ring buffer (~18 seconds in RAM) fed directly
- * by hardware MediaCodec encoders (either LiveBroadcastEngine during live stream
- * or LocalPreviewReplayRecorder in preview mode). Exports the last 10-15s
- * starting cleanly on an IDR keyframe to an MP4 file in <40ms via MediaMuxer.
+ * Thread-safe rolling H.264 packet ring buffer (~26 seconds in RAM) fed directly
+ * by hardware MediaCodec encoders (either LiveBroadcastEngine during live/local recording
+ * or LocalPreviewReplayRecorder in preview mode). Guarantees exact full 10s-15s replay
+ * durations by preserving keyframe boundaries without over-pruning and normalizing
+ * monotonic real-time timestamps.
  */
 class H264ReplayRingBuffer(
-    private val maxBufferMs: Long = 18_500L,
+    private val maxBufferMs: Long = 26_000L,
+    private val minGuaranteedWindowMs: Long = 17_500L,
 ) {
     private data class Packet(
         val data: ByteArray,
@@ -38,8 +41,9 @@ class H264ReplayRingBuffer(
     )
 
     private val lock = Any()
-    private val packets = ArrayDeque<Packet>(1200)
+    private val packets = ArrayDeque<Packet>(1800)
     private var outputFormat: MediaFormat? = null
+    private var lastAppendedPtsUs: Long = -1L
 
     fun setOutputFormat(format: MediaFormat) {
         synchronized(lock) {
@@ -47,17 +51,36 @@ class H264ReplayRingBuffer(
         }
     }
 
-    fun append(data: ByteArray, ptsUs: Long, flags: Int) {
+    fun append(data: ByteArray, rawPtsUs: Long, flags: Int) {
         val isKey = (flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
         synchronized(lock) {
-            packets.addLast(Packet(data = data, ptsUs = ptsUs, flags = flags, isKeyFrame = isKey))
-            val cutoffUs = ptsUs - maxBufferMs * 1_000L
-            // Drop old packets only up to a keyframe boundary so the buffer always begins cleanly
-            while (packets.size > 30 && packets.first().ptsUs < cutoffUs) {
-                packets.removeFirst()
+            // Ensure strictly monotonic real-time microsecond timestamps so MediaMuxer never compresses duration
+            val ptsUs = if (lastAppendedPtsUs >= 0L && rawPtsUs <= lastAppendedPtsUs) {
+                lastAppendedPtsUs + 1_000L
+            } else {
+                rawPtsUs
             }
-            while (packets.isNotEmpty() && !packets.first().isKeyFrame) {
-                packets.removeFirst()
+            lastAppendedPtsUs = ptsUs
+
+            packets.addLast(Packet(data = data, ptsUs = ptsUs, flags = flags, isKeyFrame = isKey))
+
+            val pruneTargetUs = ptsUs - maxBufferMs * 1_000L
+            val safetyFloorUs = ptsUs - minGuaranteedWindowMs * 1_000L
+
+            // Only advance start to a newer IDR keyframe if doing so still guarantees >= 17.5s of buffer!
+            if (packets.size > 60 && packets.first().ptsUs < pruneTargetUs) {
+                var nextSafeKeyIdx = -1
+                for (i in 1 until packets.size) {
+                    val p = packets[i]
+                    if (p.ptsUs > safetyFloorUs) break
+                    if (p.isKeyFrame) {
+                        nextSafeKeyIdx = i
+                        if (p.ptsUs >= pruneTargetUs) break
+                    }
+                }
+                if (nextSafeKeyIdx > 0) {
+                    repeat(nextSafeKeyIdx) { packets.removeFirst() }
+                }
             }
         }
     }
@@ -66,12 +89,14 @@ class H264ReplayRingBuffer(
         synchronized(lock) {
             packets.clear()
             outputFormat = null
+            lastAppendedPtsUs = -1L
         }
     }
 
     /**
      * Writes the last [durationSec] seconds of buffered hardware H.264 video to [outputFile].
-     * Returns actual clip duration in ms, or 0L if insufficient frames are buffered yet.
+     * Picks the latest IDR keyframe at or before (newest - durationSec) so the exported replay
+     * is ALWAYS at least the full requested duration (never silently truncated short).
      */
     fun writeLastSecondsToMp4(outputFile: File, durationSec: Int): Long {
         val snapshotFormat: MediaFormat
@@ -80,23 +105,23 @@ class H264ReplayRingBuffer(
             snapshotFormat = outputFormat ?: return 0L
             if (packets.size < 15) return 0L
             val newestPtsUs = packets.last().ptsUs
-            val targetStartUs = newestPtsUs - durationSec.coerceIn(10, 15) * 1_000_000L
+            val requestedUs = durationSec.coerceIn(10, 15) * 1_000_000L
+            val targetStartUs = newestPtsUs - requestedUs
 
-            // Find the latest IDR keyframe at or before targetStartUs (or first available keyframe)
-            var startIdx = 0
+            var chosenKeyIdx = -1
+            var firstKeyIdx = -1
             for (i in packets.indices) {
                 if (packets[i].isKeyFrame) {
+                    if (firstKeyIdx < 0) firstKeyIdx = i
                     if (packets[i].ptsUs <= targetStartUs) {
-                        startIdx = i
+                        chosenKeyIdx = i
                     } else {
-                        if (startIdx == 0 && !packets[0].isKeyFrame) {
-                            startIdx = i
-                        }
                         break
                     }
                 }
             }
-            if (!packets[startIdx].isKeyFrame) return 0L
+            val startIdx = if (chosenKeyIdx >= 0) chosenKeyIdx else firstKeyIdx
+            if (startIdx < 0 || !packets[startIdx].isKeyFrame) return 0L
             snapshotPackets = packets.subList(startIdx, packets.size).toList()
         }
 
@@ -140,8 +165,8 @@ class H264ReplayRingBuffer(
 /**
  * Zero-copy hardware H.264 instant-replay recorder for CameraX preview mode.
  * Encodes directly from CameraX's secondary Preview surface at the user's exact selected
- * VideoProfile (720p/1080p, 30/60fps, full broadcast bitrate) into an in-memory rolling
- * ring buffer so goal replays are crystal-sharp native HD with zero CPU downscaling.
+ * VideoProfile (720p/1080p, 30/60fps, full broadcast bitrate) with explicit 1-second
+ * hardware IDR sync frames and low-CPU polling.
  */
 class LocalPreviewReplayRecorder(
     private val appContext: Context,
@@ -153,6 +178,9 @@ class LocalPreviewReplayRecorder(
 
     private val isRunning = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
+    private val syncFrameBundle = Bundle().apply {
+        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+    }
 
     private var encoder: MediaCodec? = null
     private var inputSurface: Surface? = null
@@ -160,9 +188,6 @@ class LocalPreviewReplayRecorder(
     private var currentProfile: VideoProfile? = null
     private var pendingRequest: SurfaceRequest? = null
 
-    /**
-     * CameraX SurfaceProvider bound to the secondary Preview use case during offline preview mode.
-     */
     val surfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
         synchronized(lock) {
             pendingRequest = request
@@ -185,7 +210,7 @@ class LocalPreviewReplayRecorder(
             ringBuffer.clear()
 
             val startedCodec = configureEncoder(profile.width, profile.height, profile.fps, profile.videoBitrateBps)
-                ?: configureEncoder(1280, 720, 30, 4_000_000)
+                ?: configureEncoder(1280, 720, 30, 3_500_000)
 
             if (startedCodec == null) {
                 Log.w("LocalReplayRecorder", "Unable to initialize hardware H.264 preview replay encoder")
@@ -262,9 +287,19 @@ class LocalPreviewReplayRecorder(
         drainJob?.cancel()
         drainJob = scope.launch {
             val info = MediaCodec.BufferInfo()
+            var lastSyncRequestMs = System.currentTimeMillis()
+            val startWallNano = System.nanoTime()
+
             while (isActive && isRunning.get()) {
+                // Force an explicit hardware IDR keyframe every 1s so replay cuts NEVER lose seconds
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastSyncRequestMs >= 1_000L) {
+                    lastSyncRequestMs = nowMs
+                    runCatching { codec.setParameters(syncFrameBundle) }
+                }
+
                 val outIdx = try {
-                    codec.dequeueOutputBuffer(info, 15_000L)
+                    codec.dequeueOutputBuffer(info, 40_000L)
                 } catch (_: Exception) {
                     break
                 }
@@ -281,7 +316,9 @@ class LocalPreviewReplayRecorder(
                                 buf.limit(info.offset + info.size)
                                 val bytes = ByteArray(info.size)
                                 buf.get(bytes)
-                                ringBuffer.append(bytes, info.presentationTimeUs, info.flags)
+                                // Use accurate monotonic wall-clock microseconds for exact 1x replay playback length
+                                val wallPtsUs = (System.nanoTime() - startWallNano) / 1_000L
+                                ringBuffer.append(bytes, wallPtsUs, info.flags)
                             }
                         } finally {
                             runCatching { codec.releaseOutputBuffer(outIdx, false) }

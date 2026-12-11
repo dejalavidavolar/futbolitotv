@@ -105,11 +105,11 @@ class OverlayBitmapRenderer(
     }
 
     private fun drawReplayCornerBadge() {
-        val badgeW = 228f * baseScale
-        val badgeH = 48f * baseScale
-        val slant = 18f * baseScale
+        val badgeW = 184f * baseScale
+        val badgeH = 36f * baseScale
+        val slant = 13f * baseScale
         val left = width - badgeW
-        val bottom = height - 26f * baseScale
+        val bottom = height - 22f * baseScale
         val top = bottom - badgeH
 
         val badgePath = Path().apply {
@@ -120,47 +120,45 @@ class OverlayBitmapRenderer(
             close()
         }
 
-        // 1. Translucent cosmic-glass fill matching the holographic cyan -> violet -> magenta Starball
+        // Light, airy frosted glass fill (~46% opacity)
         fillPaint.shader = LinearGradient(
             left, top, width.toFloat(), bottom,
             intArrayOf(
-                Color.parseColor("#CC112A6E"),
-                Color.parseColor("#D835208A"),
-                Color.parseColor("#D66224AA"),
-                Color.parseColor("#CC8A26B8"),
+                Color.parseColor("#7014245C"),
+                Color.parseColor("#782D1F6E"),
+                Color.parseColor("#7054248A"),
             ),
-            floatArrayOf(0f, 0.42f, 0.78f, 1f),
+            null,
             Shader.TileMode.CLAMP,
         )
         canvas.drawPath(badgePath, fillPaint)
         fillPaint.shader = null
 
-        // 2. Luminous cyan -> violet -> magenta crystal border
+        // Delicate translucent cyan -> violet -> magenta border
         val borderPath = Path().apply {
-            moveTo(width.toFloat(), top + 1.5f * baseScale)
-            lineTo(left + slant, top + 1.5f * baseScale)
-            lineTo(left + 1.5f * baseScale, bottom - 1.5f * baseScale)
-            lineTo(width.toFloat(), bottom - 1.5f * baseScale)
+            moveTo(width.toFloat(), top + 1f * baseScale)
+            lineTo(left + slant, top + 1f * baseScale)
+            lineTo(left + 1f * baseScale, bottom - 1f * baseScale)
+            lineTo(width.toFloat(), bottom - 1f * baseScale)
         }
         strokePaint.shader = LinearGradient(
             left, top, width.toFloat(), top,
             intArrayOf(
-                Color.parseColor("#FF43E6F4"),
-                Color.parseColor("#FF3E94F7"),
-                Color.parseColor("#FF8348DB"),
-                Color.parseColor("#FFE856FA"),
+                Color.parseColor("#9E43E6F4"),
+                Color.parseColor("#858348DB"),
+                Color.parseColor("#8CE856FA"),
             ),
             null,
             Shader.TileMode.CLAMP,
         )
-        strokePaint.strokeWidth = 2.4f * baseScale
+        strokePaint.strokeWidth = 1.5f * baseScale
         canvas.drawPath(borderPath, strokePaint)
         strokePaint.shader = null
 
-        // 3. Miniature holographic 5-pointed star emblem on the left
-        val starCx = left + slant + 20f * baseScale
+        // Subtle miniature 5-pointed star outline
+        val starCx = left + slant + 15f * baseScale
         val starCy = top + badgeH / 2f
-        val rOuter = 11f * baseScale
+        val rOuter = 8f * baseScale
         val rInner = rOuter * 0.45f
         val starPath = Path().apply {
             for (i in 0 until 10) {
@@ -172,26 +170,20 @@ class OverlayBitmapRenderer(
             }
             close()
         }
-        fillPaint.shader = LinearGradient(
-            starCx - rOuter, starCy - rOuter, starCx + rOuter, starCy + rOuter,
-            intArrayOf(Color.parseColor("#FF43E6F4"), Color.parseColor("#FF8348DB"), Color.parseColor("#FFE856FA")),
-            null,
-            Shader.TileMode.CLAMP,
-        )
+        fillPaint.color = Color.parseColor("#5943E6F4")
         canvas.drawPath(starPath, fillPaint)
-        fillPaint.shader = null
-        strokePaint.color = Color.parseColor("#EBDFF6FF")
-        strokePaint.strokeWidth = 1.5f * baseScale
+        strokePaint.color = Color.parseColor("#CCFFFFFF")
+        strokePaint.strokeWidth = 1.2f * baseScale
         canvas.drawPath(starPath, strokePaint)
 
-        // 4. Crisp white bold tracked-out REPETICIÓN lettering
-        textBold.color = Color.WHITE
-        textBold.textSize = 19.5f * baseScale
-        textBold.letterSpacing = 0.10f
-        textBold.textAlign = Paint.Align.LEFT
-        val baseline = top + badgeH / 2f - (textBold.descent() + textBold.ascent()) / 2f
-        canvas.drawText("REPETICIÓN", starCx + rOuter + 12f * baseScale, baseline, textBold)
-        textBold.letterSpacing = 0f
+        // Subtle, clean white REPETICIÓN lettering
+        textRegular.color = Color.parseColor("#E0FFFFFF")
+        textRegular.textSize = 15.5f * baseScale
+        textRegular.letterSpacing = 0.09f
+        textRegular.textAlign = Paint.Align.LEFT
+        val baseline = top + badgeH / 2f - (textRegular.descent() + textRegular.ascent()) / 2f
+        canvas.drawText("REPETICIÓN", starCx + rOuter + 9f * baseScale, baseline, textRegular)
+        textRegular.letterSpacing = 0f
     }
 
     private fun drawChampionsMatchIntroCard(

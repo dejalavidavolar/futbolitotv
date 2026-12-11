@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.GoalAudioPlayer
 import com.example.data.LocalMediaStorage
 import com.example.data.StudioPreferencesRepository
+import com.example.model.ConnectionTestState
 import com.example.model.GoalAudioClip
 import com.example.model.GoalBanner
 import com.example.model.MatchIntroBanner
@@ -21,12 +22,9 @@ import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
 import com.example.model.VideoProfile
-import com.example.model.YouTubeAccountState
-import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
 import com.example.streaming.LocalPreviewReplayRecorder
-import com.example.youtube.YouTubeAccountAuthHelper
-import com.example.youtube.YouTubeLiveApiClient
+import com.example.streaming.NetworkSpeedTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,7 +42,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val appContext: Context = application.applicationContext
     private val repository = StudioPreferencesRepository(appContext)
-    private val youtubeApi = YouTubeLiveApiClient()
     private val goalAudioPlayer = GoalAudioPlayer(appContext)
     val previewReplayRecorder = LocalPreviewReplayRecorder(appContext)
     val broadcastEngine = LiveBroadcastEngine(appContext)
@@ -58,6 +55,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var matchIntroDismissJob: Job? = null
     private var replayOrchestrationJob: Job? = null
     private var replayTransitionClearJob: Job? = null
+    private var speedTestJob: Job? = null
+    private var savedNoticeDismissJob: Job? = null
     private var activeReplayTempFile: File? = null
 
     private var bannerIdCounter = 0L
@@ -79,21 +78,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     ),
                     overlay = saved.overlay,
                     streamSettings = saved.streamSettings,
-                    youtubeAccount = current.youtubeAccount.copy(
-                        accountEmail = saved.savedYoutubeEmail,
-                        channelTitle = saved.savedYoutubeChannel,
-                    ),
                 )
             }
             pushOverlayToEncoder()
-
-            val savedEmail = saved.savedYoutubeEmail
-            if (!savedEmail.isNullOrBlank()) {
-                val silentToken = YouTubeAccountAuthHelper.trySilentToken(appContext, savedEmail)
-                if (!silentToken.isNullOrBlank()) {
-                    onYouTubeAuthorized(savedEmail, silentToken)
-                }
-            }
         }
 
         viewModelScope.launch {
@@ -110,6 +97,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else if (connState is StreamConnectionState.Error) {
                     hudAutoHideJob?.cancel()
                     _uiState.update { it.copy(hudVisible = true, ecoScreenActive = false) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            broadcastEngine.lastSavedFileName.collect { savedFileName ->
+                if (!savedFileName.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            lastSavedRecordingMessage = "Video guardado en Películas/Sueños TV ($savedFileName)",
+                        )
+                    }
+                    broadcastEngine.clearSavedNotice()
+                    savedNoticeDismissJob?.cancel()
+                    savedNoticeDismissJob = viewModelScope.launch {
+                        delay(5_500L)
+                        _uiState.update { it.copy(lastSavedRecordingMessage = null) }
+                    }
                 }
             }
         }
@@ -191,92 +196,68 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         scheduleHudAutoHideIfLive()
     }
 
-    // --- Native YouTube Account Integration ---
-
-    fun onYouTubeAccountConnecting(email: String) {
-        _uiState.update {
-            it.copy(
-                youtubeAccount = it.youtubeAccount.copy(
-                    accountEmail = email,
-                    isConnectingAccount = true,
-                    statusNote = "Verificando canal de YouTube…",
-                    needsSignatureSetup = false,
-                ),
-            )
-        }
+    fun dismissSavedRecordingNotice() {
+        savedNoticeDismissJob?.cancel()
+        _uiState.update { it.copy(lastSavedRecordingMessage = null) }
     }
 
-    fun onYouTubeAuthorized(email: String, accessToken: String) {
-        viewModelScope.launch {
+    // --- Upload Connection Speed Test & Recommended Mode ---
+
+    fun runConnectionSpeedTest() {
+        if (!hasNetworkConnection()) {
             _uiState.update {
                 it.copy(
-                    youtubeAccount = it.youtubeAccount.copy(
-                        accountEmail = email,
-                        accessToken = accessToken,
-                        isConnectingAccount = true,
-                        statusNote = "Obteniendo datos de tu canal…",
-                        needsSignatureSetup = false,
+                    connectionTest = ConnectionTestState(
+                        isTesting = false,
+                        errorMessage = "Sin conexión a internet. Verifica tus datos móviles o Wi-Fi.",
                     ),
                 )
             }
-            try {
-                val profile = youtubeApi.fetchMyChannel(accessToken)
-                _uiState.update {
-                    it.copy(
-                        youtubeAccount = YouTubeAccountState(
-                            accountEmail = email,
-                            channelTitle = profile.channelTitle,
-                            channelThumbnailUri = profile.thumbnailUrl,
-                            accessToken = accessToken,
-                            isConnectingAccount = false,
-                            statusNote = "Conectado y listo para transmitir",
-                            needsSignatureSetup = false,
-                        ),
-                    )
-                }
-                repository.saveYoutubeAccount(email, profile.channelTitle)
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        youtubeAccount = YouTubeAccountState(
-                            accountEmail = email,
-                            accessToken = accessToken,
-                            isConnectingAccount = false,
-                            statusNote = e.message ?: "No se pudo consultar el canal de YouTube.",
-                            needsSignatureSetup = false,
-                        ),
-                    )
-                }
-            }
+            return
         }
-    }
 
-    fun onYouTubeAuthFailed(errorMessage: String, needsSignatureSetup: Boolean = false) {
+        speedTestJob?.cancel()
         _uiState.update {
             it.copy(
-                youtubeAccount = it.youtubeAccount.copy(
-                    isConnectingAccount = false,
-                    statusNote = errorMessage,
-                    needsSignatureSetup = needsSignatureSetup,
+                connectionTest = it.connectionTest.copy(
+                    isTesting = true,
+                    errorMessage = null,
                 ),
             )
         }
-    }
-
-    fun disconnectYouTubeAccount() {
-        val currentToken = _uiState.value.youtubeAccount.accessToken
-        viewModelScope.launch {
-            if (!currentToken.isNullOrBlank()) {
-                YouTubeAccountAuthHelper.clearCachedToken(appContext, currentToken)
-            }
-            repository.saveYoutubeAccount(null, null)
-            _uiState.update {
-                it.copy(youtubeAccount = YouTubeAccountState())
+        speedTestJob = viewModelScope.launch {
+            try {
+                val result = NetworkSpeedTester.runUploadTest()
+                _uiState.update {
+                    it.copy(
+                        connectionTest = ConnectionTestState(
+                            isTesting = false,
+                            uploadMbps = result.uploadMbps,
+                            latencyMs = result.latencyMs,
+                            recommendedProfile = result.recommendedProfile,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        connectionTest = it.connectionTest.copy(
+                            isTesting = false,
+                            errorMessage = "No se pudo completar el test de conexión. Intenta nuevamente.",
+                        ),
+                    )
+                }
             }
         }
     }
 
-    // --- Live Broadcast (Native YouTube API + Hardware RTMP) ---
+    fun applyRecommendedVideoProfile() {
+        val recommended = _uiState.value.connectionTest.recommendedProfile ?: return
+        selectVideoProfile(recommended)
+    }
+
+    // --- Live RTMP Broadcast & Local Device Video Recording ---
 
     fun toggleBroadcast() {
         val state = _uiState.value
@@ -284,25 +265,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             is StreamConnectionState.Live,
             is StreamConnectionState.Connecting,
             is StreamConnectionState.Reconnecting -> {
-                cancelActiveReplayImmediate()
-                val activeToken = state.youtubeAccount.accessToken
-                val activeBroadcastId = state.youtubeAccount.activeBroadcastId
-                broadcastEngine.stopBroadcast()
-                _uiState.update {
-                    it.copy(
-                        ecoScreenActive = false,
-                        hudVisible = true,
-                        youtubeAccount = it.youtubeAccount.copy(activeBroadcastId = null),
-                    )
-                }
-                if (!activeToken.isNullOrBlank() && !activeBroadcastId.isNullOrBlank()) {
-                    viewModelScope.launch {
-                        youtubeApi.completeBroadcast(activeToken, activeBroadcastId)
-                    }
-                }
+                stopActivePipeline()
             }
             is StreamConnectionState.Idle,
             is StreamConnectionState.Error -> {
+                if (!state.streamSettings.hasManualKey) {
+                    openSetupSheet(SetupTab.YOUTUBE_ECO)
+                    return
+                }
                 if (!hasNetworkConnection()) {
                     _uiState.update {
                         it.copy(
@@ -313,62 +283,44 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     return
                 }
-
-                val ytToken = state.youtubeAccount.accessToken
-                if (!ytToken.isNullOrBlank()) {
-                    startNativeYouTubeBroadcast(ytToken)
-                } else if (state.streamSettings.hasManualKey) {
-                    broadcastEngine.setMicMuted(false)
-                    broadcastEngine.startBroadcast(
-                        settings = state.streamSettings,
-                        match = state.match,
-                        overlay = state.overlay,
-                    )
-                } else {
-                    openSetupSheet(SetupTab.YOUTUBE_ECO)
-                }
+                broadcastEngine.setMicMuted(false)
+                broadcastEngine.startBroadcast(
+                    settings = state.streamSettings,
+                    match = state.match,
+                    overlay = state.overlay,
+                )
             }
         }
     }
 
-    private fun startNativeYouTubeBroadcast(accessToken: String) {
+    fun toggleLocalRecording() {
         val state = _uiState.value
-        _uiState.update { it.copy(connectionState = StreamConnectionState.Connecting) }
-        viewModelScope.launch {
-            try {
-                val defaultTitle = "${state.match.home.name} vs ${state.match.away.name} · Sueños TV"
-                val title = state.streamSettings.broadcastTitle.ifBlank { defaultTitle }
-                val session = youtubeApi.createAndBindLiveBroadcast(
-                    accessToken = accessToken,
-                    title = title,
-                    privacy = state.streamSettings.broadcastPrivacy,
-                    profile = state.streamSettings.videoProfile,
-                )
-                val resolvedSettings = state.streamSettings.copy(
-                    rtmpUrl = session.rtmpIngestionUrl,
-                    streamKey = session.streamKey,
-                )
-                _uiState.update {
-                    it.copy(
-                        streamSettings = resolvedSettings,
-                        youtubeAccount = it.youtubeAccount.copy(activeBroadcastId = session.broadcastId),
-                    )
-                }
-                broadcastEngine.setMicMuted(false)
-                broadcastEngine.startBroadcast(
-                    settings = resolvedSettings,
-                    match = _uiState.value.match,
-                    overlay = _uiState.value.overlay,
-                )
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        connectionState = StreamConnectionState.Error(
-                            e.message ?: "No se pudo iniciar la transmisión con tu cuenta de YouTube.",
-                        ),
-                    )
-                }
+        when (state.connectionState) {
+            is StreamConnectionState.Live,
+            is StreamConnectionState.Connecting,
+            is StreamConnectionState.Reconnecting -> {
+                stopActivePipeline()
             }
+            is StreamConnectionState.Idle,
+            is StreamConnectionState.Error -> {
+                broadcastEngine.setMicMuted(false)
+                broadcastEngine.startLocalRecording(
+                    profile = state.streamSettings.videoProfile,
+                    match = state.match,
+                    overlay = state.overlay,
+                )
+            }
+        }
+    }
+
+    private fun stopActivePipeline() {
+        cancelActiveReplayImmediate()
+        broadcastEngine.stopBroadcast()
+        _uiState.update {
+            it.copy(
+                ecoScreenActive = false,
+                hudVisible = true,
+            )
         }
     }
 
@@ -383,7 +335,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Match Controls (Optimized Goal Animation + Random Audio + Automatic 10-15s Instant Replay) ---
+    // --- Match Controls (Goal Animation + Random Audio + Accurate 10-15s Instant Replay) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
@@ -435,9 +387,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             // Brief capture window (1.1s) after +1 so the ball impact & initial celebration are cleanly included
             delay(1_100L)
 
-            val isLive = broadcastEngine.isCurrentlyStreaming()
+            val isPipelineRunning = broadcastEngine.isCurrentlyRunning()
             val preparedMp4 = withContext(Dispatchers.IO) {
-                if (isLive) {
+                if (isPipelineRunning) {
                     broadcastEngine.exportLiveReplayMp4(durationSec)
                 } else {
                     previewReplayRecorder.exportLastSecondsMp4(durationSec)
@@ -470,12 +422,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             pushOverlayToEncoder()
 
-            if (isLive) {
-                // Inject the exact same HD replay into the live YouTube RTMP stream!
+            if (isPipelineRunning) {
+                // Inject the exact same HD/FHD replay into the live RTMP stream / local MP4 recording!
                 broadcastEngine.startLiveStreamReplay(mp4File) {
                     onReplayPlaybackFinished(replayId)
                 }
             }
+
+            // Safety watchdog so replay always returns to live even if MediaPlayer misses a callback
+            delay(clipDurationMs.coerceAtLeast(3_000L) + 2_500L)
+            onReplayPlaybackFinished(replayId)
         }
     }
 
@@ -483,7 +439,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val currentReplay = _uiState.value.replayPlaybackState
         val matchesCurrent = when (currentReplay) {
             is ReplayPlaybackState.PlayingMp4 -> currentReplay.id == replayId
-            is ReplayPlaybackState.PlayingFrames -> currentReplay.id == replayId
             ReplayPlaybackState.Idle -> false
         }
         if (!matchesCurrent) return
@@ -732,8 +687,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun resetWatermarkPosition() = updateWatermarkOffset(1.0f, 0.0f)
-
     fun toggleGoalReplayEnabled(enabled: Boolean) {
         if (!enabled) {
             cancelActiveReplayImmediate()
@@ -813,7 +766,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectVideoProfile(profile: VideoProfile) = updateStreamSettings { it.copy(videoProfile = profile) }
-    fun selectBroadcastPrivacy(privacy: YouTubePrivacy) = updateStreamSettings { it.copy(broadcastPrivacy = privacy) }
+
+    fun toggleSaveRecordingToDevice(enabled: Boolean) = updateStreamSettings {
+        it.copy(saveRecordingToDevice = enabled)
+    }
 
     private fun pushOverlayToEncoder() {
         val s = _uiState.value
@@ -834,6 +790,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         hudAutoHideJob?.cancel()
         bannerDismissJob?.cancel()
         matchIntroDismissJob?.cancel()
+        speedTestJob?.cancel()
+        savedNoticeDismissJob?.cancel()
         cancelActiveReplayImmediate()
         previewReplayRecorder.release()
         goalAudioPlayer.release()

@@ -9,6 +9,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
@@ -36,21 +37,32 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Hardware-accelerated live broadcast engine for YouTube Live (RTMP/RTMPS)
- * with built-in 10-15s H.264 instant goal replay buffer and seamless live replay switching.
+ * Hardware-accelerated broadcast & local MP4 recording engine for YouTube RTMP/RTMPS.
+ * Supports:
+ * - Live YouTube RTMP streaming (with optional simultaneous zero-overhead MP4 saving to device)
+ * - Standalone offline MP4 match recording to Movies/Sueños TV (with full overlays & replays!)
+ * - Exact 10-15s H.264 instant goal replay buffer with periodic 1s IDR sync frames
  */
 class LiveBroadcastEngine(
     private val appContext: Context,
 ) {
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rtmpPublisher = RtmpPublisher()
     private val h264ReplayBuffer = H264ReplayRingBuffer()
+    private val deviceRecorder = LocalDeviceVideoRecorder(appContext)
+    private val syncFrameBundle = Bundle().apply {
+        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+    }
 
     private val _connectionState = MutableStateFlow<StreamConnectionState>(StreamConnectionState.Idle)
     val connectionState: StateFlow<StreamConnectionState> = _connectionState.asStateFlow()
 
-    private val isStreaming = AtomicBoolean(false)
+    private val _lastSavedFileName = MutableStateFlow<String?>(null)
+    val lastSavedFileName: StateFlow<String?> = _lastSavedFileName.asStateFlow()
+
+    private val isPipelineActive = AtomicBoolean(false)
+    private val isRtmpEnabled = AtomicBoolean(false)
+    private val isDeviceRecordingEnabled = AtomicBoolean(false)
     private val isMicMuted = AtomicBoolean(false)
     private val isReplayInjecting = AtomicBoolean(false)
     private val overlayVersion = AtomicLong(0L)
@@ -74,15 +86,16 @@ class LiveBroadcastEngine(
     private var streamJobs = mutableListOf<Job>()
     private var streamStartMs = 0L
 
-    /**
-     * CameraX SurfaceProvider bound to the secondary Preview use case when broadcasting.
-     */
     val encoderSurfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
         pendingSurfaceRequest = request
         provideCameraSurfaceIfReady()
     }
 
-    fun isCurrentlyStreaming(): Boolean = isStreaming.get()
+    fun isCurrentlyRunning(): Boolean = isPipelineActive.get()
+
+    fun clearSavedNotice() {
+        _lastSavedFileName.value = null
+    }
 
     fun setMicMuted(muted: Boolean) {
         isMicMuted.set(muted)
@@ -92,7 +105,7 @@ class LiveBroadcastEngine(
         currentMatch = match
         currentOverlay = overlay
         val renderer = overlayRenderer
-        if (renderer != null && isStreaming.get()) {
+        if (renderer != null && isPipelineActive.get()) {
             glHandler?.post {
                 renderer.render(match, overlay)
                 overlayVersion.incrementAndGet()
@@ -101,10 +114,10 @@ class LiveBroadcastEngine(
     }
 
     /**
-     * Exports the last [durationSec] seconds of the active hardware H.264 stream to a local cache MP4 file.
+     * Exports the last [durationSec] seconds of active hardware H.264 video to a local cache MP4 file.
      */
     fun exportLiveReplayMp4(durationSec: Int): Pair<File, Long>? {
-        if (!isStreaming.get()) return null
+        if (!isPipelineActive.get()) return null
         val outFile = File(appContext.cacheDir, "suenos_goal_replay_${System.currentTimeMillis()}.mp4")
         val durationMs = h264ReplayBuffer.writeLastSecondsToMp4(outFile, durationSec)
         return if (durationMs > 0L && outFile.exists() && outFile.length() > 0L) {
@@ -116,12 +129,12 @@ class LiveBroadcastEngine(
     }
 
     /**
-     * Injects [mp4File] directly into the live YouTube RTMP stream via the OpenGL ES replay surface
-     * and automatically switches back to real-time camera upon completion.
+     * Injects [mp4File] directly into the live RTMP stream / local MP4 recording via the OpenGL ES
+     * replay surface and automatically switches back to real-time camera upon completion.
      */
     fun startLiveStreamReplay(mp4File: File, onCompleted: () -> Unit) {
         val replaySurface = compositor?.replayInputSurface
-        if (!isStreaming.get() || replaySurface == null || !mp4File.exists()) {
+        if (!isPipelineActive.get() || replaySurface == null || !mp4File.exists()) {
             return
         }
         stopLiveStreamReplay()
@@ -159,14 +172,18 @@ class LiveBroadcastEngine(
         streamReplayPlayer = null
     }
 
+    /**
+     * Starts live YouTube RTMP streaming (and simultaneously saves to device if enabled in settings).
+     */
     fun startBroadcast(settings: StreamSettings, match: MatchState, overlay: OverlayConfig) {
-        if (isStreaming.get()) return
+        if (isPipelineActive.get()) return
         currentMatch = match
         currentOverlay = overlay
         h264ReplayBuffer.clear()
+        _lastSavedFileName.value = null
 
         if (!settings.hasManualKey) {
-            _connectionState.value = StreamConnectionState.Error("Conecta tu cuenta de YouTube o agrega tu clave RTMP para iniciar.")
+            _connectionState.value = StreamConnectionState.Error("Ingresa tu servidor y clave RTMP en Ajustes → YouTube para transmitir.")
             return
         }
 
@@ -184,19 +201,72 @@ class LiveBroadcastEngine(
                     audioBitrateBps = profile.audioBitrateBps,
                 )
 
+                val recordLocal = settings.saveRecordingToDevice && deviceRecorder.start()
+                isRtmpEnabled.set(true)
+                isDeviceRecordingEnabled.set(recordLocal)
+
                 setupHardwarePipeline(profile)
-                isStreaming.set(true)
+                isPipelineActive.set(true)
                 streamStartMs = System.currentTimeMillis()
                 framesEncodedWindow.set(0)
                 droppedFramesCount.set(0)
-                _connectionState.value = StreamConnectionState.Live(startedAtMs = streamStartMs)
+                _connectionState.value = StreamConnectionState.Live(
+                    startedAtMs = streamStartMs,
+                    isLocalOnly = false,
+                    isSavingToDevice = recordLocal,
+                )
 
                 launchVideoDrainLoop()
                 launchAudioPipeline(profile)
                 launchTelemetryLoop()
             } catch (e: Exception) {
                 val msg = e.message?.takeIf { it.isNotBlank() }
-                    ?: "No se pudo conectar con YouTube Live. Verifica tu conexión y clave RTMP."
+                    ?: "No se pudo conectar por RTMP. Verifica tu conexión y clave de transmisión."
+                stopInternal(StreamConnectionState.Error(msg))
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    /**
+     * Starts standalone offline MP4 recording directly to Movies/Sueños TV with scoreboard,
+     * watermark, and instant goal replays burned in (zero internet or RTMP key needed).
+     */
+    fun startLocalRecording(profile: VideoProfile, match: MatchState, overlay: OverlayConfig) {
+        if (isPipelineActive.get()) return
+        currentMatch = match
+        currentOverlay = overlay
+        h264ReplayBuffer.clear()
+        _lastSavedFileName.value = null
+        _connectionState.value = StreamConnectionState.Connecting
+
+        val job = scope.launch {
+            try {
+                val startedRecorder = deviceRecorder.start()
+                if (!startedRecorder) {
+                    stopInternal(StreamConnectionState.Error("No se pudo crear el archivo de video en el dispositivo."))
+                    return@launch
+                }
+                isRtmpEnabled.set(false)
+                isDeviceRecordingEnabled.set(true)
+
+                setupHardwarePipeline(profile)
+                isPipelineActive.set(true)
+                streamStartMs = System.currentTimeMillis()
+                framesEncodedWindow.set(0)
+                droppedFramesCount.set(0)
+                _connectionState.value = StreamConnectionState.Live(
+                    startedAtMs = streamStartMs,
+                    isLocalOnly = true,
+                    isSavingToDevice = true,
+                )
+
+                launchVideoDrainLoop()
+                launchAudioPipeline(profile)
+                launchTelemetryLoop()
+            } catch (e: Exception) {
+                val msg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "No se pudo iniciar la grabación en el dispositivo."
                 stopInternal(StreamConnectionState.Error(msg))
             }
         }
@@ -220,7 +290,7 @@ class LiveBroadcastEngine(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1) // 1s GOP for crisp 10-15s instant replay cuts
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
 
         val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -251,9 +321,8 @@ class LiveBroadcastEngine(
                 comp.init()
                 compositor = comp
 
-                // Live camera frame listener (silently drains camera frames while replay is injecting)
                 comp.cameraSurfaceTexture?.setOnFrameAvailableListener({
-                    if (!isStreaming.get()) return@setOnFrameAvailableListener
+                    if (!isPipelineActive.get()) return@setOnFrameAvailableListener
                     if (isReplayInjecting.get()) {
                         runCatching { comp.cameraSurfaceTexture?.updateTexImage() }
                         return@setOnFrameAvailableListener
@@ -271,9 +340,8 @@ class LiveBroadcastEngine(
                     }
                 }, handler)
 
-                // Instant goal replay frame listener (feeds MediaPlayer frames straight to YouTube RTMP)
                 comp.replaySurfaceTexture?.setOnFrameAvailableListener({
-                    if (!isStreaming.get() || !isReplayInjecting.get()) {
+                    if (!isPipelineActive.get() || !isReplayInjecting.get()) {
                         runCatching { comp.replaySurfaceTexture?.updateTexImage() }
                         return@setOnFrameAvailableListener
                     }
@@ -316,10 +384,18 @@ class LiveBroadcastEngine(
             val bufferInfo = MediaCodec.BufferInfo()
             var configSent = false
             var basePtsUs = -1L
+            val startWallNano = System.nanoTime()
+            var lastSyncRequestMs = System.currentTimeMillis()
 
-            while (isActive && isStreaming.get()) {
+            while (isActive && isPipelineActive.get()) {
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastSyncRequestMs >= 1_000L) {
+                    lastSyncRequestMs = nowMs
+                    runCatching { codec.setParameters(syncFrameBundle) }
+                }
+
                 val outIndex = try {
-                    codec.dequeueOutputBuffer(bufferInfo, 20_000L)
+                    codec.dequeueOutputBuffer(bufferInfo, 40_000L)
                 } catch (_: Exception) {
                     break
                 }
@@ -327,14 +403,19 @@ class LiveBroadcastEngine(
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val format = codec.outputFormat
                         h264ReplayBuffer.setOutputFormat(format)
-                        val spsBuf = format.getByteBuffer("csd-0")
-                        val ppsBuf = format.getByteBuffer("csd-1")
-                        if (spsBuf != null && ppsBuf != null) {
-                            val sps = ByteArray(spsBuf.remaining()).also { spsBuf.get(it) }
-                            val pps = ByteArray(ppsBuf.remaining()).also { ppsBuf.get(it) }
-                            runCatching { rtmpPublisher.sendAvcSequenceHeader(sps, pps) }
-                            configSent = true
+                        if (isDeviceRecordingEnabled.get()) {
+                            deviceRecorder.setVideoFormat(format)
                         }
+                        if (isRtmpEnabled.get()) {
+                            val spsBuf = format.getByteBuffer("csd-0")
+                            val ppsBuf = format.getByteBuffer("csd-1")
+                            if (spsBuf != null && ppsBuf != null) {
+                                val sps = ByteArray(spsBuf.remaining()).also { spsBuf.get(it) }
+                                val pps = ByteArray(ppsBuf.remaining()).also { ppsBuf.get(it) }
+                                runCatching { rtmpPublisher.sendAvcSequenceHeader(sps, pps) }
+                            }
+                        }
+                        configSent = true
                     }
                     outIndex >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIndex)
@@ -348,21 +429,29 @@ class LiveBroadcastEngine(
                             if (!isConfig && configSent) {
                                 if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
                                 val relPtsUs = (bufferInfo.presentationTimeUs - basePtsUs).coerceAtLeast(0L)
+                                val wallPtsUs = (System.nanoTime() - startWallNano) / 1_000L
                                 val tsMs = (relPtsUs / 1000L).toInt().coerceAtLeast(0)
                                 val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
 
-                                // Record live packets into rolling 10-15s replay buffer (skip while playing replay)
+                                // Record live packets into rolling 10-15s replay buffer with accurate wall-clock PTS
                                 if (!isReplayInjecting.get()) {
-                                    h264ReplayBuffer.append(data, relPtsUs, bufferInfo.flags)
+                                    h264ReplayBuffer.append(data, wallPtsUs, bufferInfo.flags)
                                 }
 
-                                try {
-                                    rtmpPublisher.sendVideoFrame(data, tsMs, isKey)
-                                    framesEncodedWindow.incrementAndGet()
-                                } catch (e: Exception) {
-                                    stopInternal(StreamConnectionState.Error("Conexión perdida con YouTube: ${e.message ?: "error de red"}"))
-                                    break
+                                // Zero-overhead tee into local MP4 recording if enabled
+                                if (isDeviceRecordingEnabled.get()) {
+                                    deviceRecorder.writeVideoSample(data, wallPtsUs, bufferInfo.flags)
                                 }
+
+                                if (isRtmpEnabled.get()) {
+                                    try {
+                                        rtmpPublisher.sendVideoFrame(data, tsMs, isKey)
+                                    } catch (e: Exception) {
+                                        stopInternal(StreamConnectionState.Error("Conexión perdida por RTMP: ${e.message ?: "error de red"}"))
+                                        break
+                                    }
+                                }
+                                framesEncodedWindow.incrementAndGet()
                             }
                         }
                         codec.releaseOutputBuffer(outIndex, false)
@@ -415,13 +504,13 @@ class LiveBroadcastEngine(
             var basePtsUs = -1L
             var ascSent = false
 
-            while (isActive && isStreaming.get()) {
+            while (isActive && isPipelineActive.get()) {
                 val read = recorder.read(pcmChunk, 0, pcmChunk.size)
                 if (read > 0) {
                     if (isMicMuted.get()) {
                         pcmChunk.fill(0, 0, read)
                     }
-                    val inIdx = aCodec.dequeueInputBuffer(10_000L)
+                    val inIdx = aCodec.dequeueInputBuffer(15_000L)
                     if (inIdx >= 0) {
                         val inBuf = aCodec.getInputBuffer(inIdx)
                         inBuf?.clear()
@@ -431,25 +520,39 @@ class LiveBroadcastEngine(
                 }
 
                 var outIdx = aCodec.dequeueOutputBuffer(bufferInfo, 0L)
-                while (outIdx >= 0) {
-                    val outBuf = aCodec.getOutputBuffer(outIdx)
-                    if (outBuf != null && bufferInfo.size > 0) {
-                        outBuf.position(bufferInfo.offset)
-                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        val bytes = ByteArray(bufferInfo.size)
-                        outBuf.get(bytes)
-
-                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (isConfig) {
-                            runCatching { rtmpPublisher.sendAacSequenceHeader(bytes) }
-                            ascSent = true
-                        } else if (ascSent) {
-                            if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
-                            val tsMs = ((bufferInfo.presentationTimeUs - basePtsUs) / 1000L).toInt().coerceAtLeast(0)
-                            runCatching { rtmpPublisher.sendAudioFrame(bytes, tsMs) }
+                while (outIdx != MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (isDeviceRecordingEnabled.get()) {
+                            deviceRecorder.setAudioFormat(aCodec.outputFormat)
                         }
+                    } else if (outIdx >= 0) {
+                        val outBuf = aCodec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val bytes = ByteArray(bufferInfo.size)
+                            outBuf.get(bytes)
+
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (isConfig) {
+                                if (isRtmpEnabled.get()) {
+                                    runCatching { rtmpPublisher.sendAacSequenceHeader(bytes) }
+                                }
+                                ascSent = true
+                            } else if (ascSent) {
+                                if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
+                                val relPtsUs = (bufferInfo.presentationTimeUs - basePtsUs).coerceAtLeast(0L)
+                                val tsMs = (relPtsUs / 1000L).toInt().coerceAtLeast(0)
+                                if (isDeviceRecordingEnabled.get()) {
+                                    deviceRecorder.writeAudioSample(bytes, relPtsUs, bufferInfo.flags)
+                                }
+                                if (isRtmpEnabled.get()) {
+                                    runCatching { rtmpPublisher.sendAudioFrame(bytes, tsMs) }
+                                }
+                            }
+                        }
+                        aCodec.releaseOutputBuffer(outIdx, false)
                     }
-                    aCodec.releaseOutputBuffer(outIdx, false)
                     outIdx = aCodec.dequeueOutputBuffer(bufferInfo, 0L)
                 }
             }
@@ -459,9 +562,9 @@ class LiveBroadcastEngine(
 
     private fun launchTelemetryLoop() {
         val job = scope.launch {
-            while (isActive && isStreaming.get()) {
-                delay(1000L)
-                val bytes = rtmpPublisher.consumeBytesSent()
+            while (isActive && isPipelineActive.get()) {
+                delay(1_000L)
+                val bytes = if (isRtmpEnabled.get()) rtmpPublisher.consumeBytesSent() else 0L
                 val kbps = ((bytes * 8L) / 1000L).toInt()
                 val fps = framesEncodedWindow.getAndSet(0)
                 _connectionState.value = StreamConnectionState.Live(
@@ -469,6 +572,8 @@ class LiveBroadcastEngine(
                     bitrateKbps = kbps,
                     fps = fps,
                     droppedFrames = droppedFramesCount.get(),
+                    isLocalOnly = !isRtmpEnabled.get(),
+                    isSavingToDevice = isDeviceRecordingEnabled.get(),
                 )
             }
         }
@@ -477,7 +582,9 @@ class LiveBroadcastEngine(
 
     private fun stopInternal(nextState: StreamConnectionState) {
         stopLiveStreamReplay()
-        isStreaming.set(false)
+        val wasRecordingLocal = isDeviceRecordingEnabled.getAndSet(false)
+        val wasRtmp = isRtmpEnabled.getAndSet(false)
+        isPipelineActive.set(false)
         h264ReplayBuffer.clear()
         streamJobs.forEach { it.cancel() }
         streamJobs.clear()
@@ -494,6 +601,13 @@ class LiveBroadcastEngine(
         runCatching { videoEncoder?.release() }
         videoEncoder = null
 
+        if (wasRecordingLocal) {
+            val savedName = deviceRecorder.stopAndFinalize()
+            if (savedName != null) {
+                _lastSavedFileName.value = savedName
+            }
+        }
+
         val comp = compositor
         val renderer = overlayRenderer
         compositor = null
@@ -506,7 +620,9 @@ class LiveBroadcastEngine(
         glHandler = null
         glThread = null
 
-        rtmpPublisher.disconnect()
+        if (wasRtmp) {
+            rtmpPublisher.disconnect()
+        }
         _connectionState.value = nextState
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
@@ -98,10 +99,11 @@ fun MinimalistHudLayer(
     onToggleClock: () -> Unit,
     onToggleBroadcast: () -> Unit,
     onDismissError: () -> Unit,
+    onDismissSavedNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle live elapsed indicator when HUD is hidden
+        // Subtle live / recording elapsed indicator when HUD is hidden
         AnimatedVisibility(
             visible = !state.hudVisible && !state.ecoScreenActive,
             enter = fadeIn(),
@@ -126,7 +128,7 @@ fun MinimalistHudLayer(
                                 .background(LiveCrimson),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        LiveElapsedText(startedAtMs = state.connectionState.startedAtMs)
+                        LiveElapsedText(liveState = state.connectionState)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "· Toca para controles",
@@ -138,6 +140,50 @@ fun MinimalistHudLayer(
                             text = stringResource(R.string.hint_tap_for_controls),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Confirmation toast when a local MP4 video finishes saving to Movies/Sueños TV
+        AnimatedVisibility(
+            visible = !state.lastSavedRecordingMessage.isNullOrBlank() && !state.ecoScreenActive,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 56.dp, start = 20.dp, end = 20.dp),
+        ) {
+            val notice = state.lastSavedRecordingMessage
+            if (!notice.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = ObsidianBlack.copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onDismissSavedNotice() },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = PitchEmerald,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -511,18 +557,23 @@ private fun AnimatedCircleButton(
 }
 
 @Composable
-private fun LiveElapsedText(startedAtMs: Long) {
-    var elapsedSec by remember(startedAtMs) { mutableLongStateOf(0L) }
-    LaunchedEffect(startedAtMs) {
+private fun LiveElapsedText(liveState: StreamConnectionState.Live) {
+    var elapsedSec by remember(liveState.startedAtMs) { mutableLongStateOf(0L) }
+    LaunchedEffect(liveState.startedAtMs) {
         while (true) {
-            elapsedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).coerceAtLeast(0L)
+            elapsedSec = ((System.currentTimeMillis() - liveState.startedAtMs) / 1000L).coerceAtLeast(0L)
             delay(1_000L)
         }
     }
     val mins = elapsedSec / 60
     val secs = elapsedSec % 60
+    val prefix = when {
+        liveState.isLocalOnly -> stringResource(R.string.status_recording)
+        liveState.isSavingToDevice -> "${stringResource(R.string.status_live)} · REC"
+        else -> stringResource(R.string.status_live)
+    }
     Text(
-        text = "EN VIVO %02d:%02d".format(mins, secs),
+        text = "$prefix %02d:%02d".format(mins, secs),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = Color.White,

@@ -32,9 +32,9 @@ private val BroadcastElectricBlue = Color(0xFF1D6BFF)
 private val BroadcastMagentaAccent = Color(0xFFD63BFF)
 
 /**
- * Broadcast-grade pure-white striker volley & net-impact stage powered by high-res
- * vector-style transparent artwork (`ic_goal_striker_shot.png`) with kinetic left-to-right
- * shot reveal, subtle punch zoom, and luminous top-corner impact flash.
+ * Clean, minimal pure-white striker volley & net-impact stage powered by high-res
+ * transparent artwork (`ic_goal_striker_shot.png`) with smooth left-to-right shot reveal
+ * and subtle punch zoom — zero misaligned floating glows.
  */
 @Composable
 fun GoalStrikerActionStage(
@@ -43,22 +43,17 @@ fun GoalStrikerActionStage(
 ) {
     val p = progress.coerceIn(0f, 1f)
 
-    // Smooth entry alpha and gentle fade-out at the very end
+    // Smooth entry and clean exit fade
     val alpha = when {
         p < 0.14f -> (p / 0.14f)
         p > 0.88f -> ((1f - p) / 0.12f)
         else -> 1f
     }.coerceIn(0f, 1f)
 
-    // Progressive horizontal reveal: striker appears first (0..50%), speed trail + net blast sweeps right (12..62%)
-    val revealFraction = (0.44f + ((p / 0.56f).coerceIn(0f, 1f)) * 0.56f).coerceIn(0.44f, 1f)
-
-    // Impact punch happens right as the ball reaches the upper corner of the net (p ~ 0.52..0.85)
-    val impactT = ((p - 0.48f) / 0.36f).coerceIn(0f, 1f)
-    val impactPulse = if (impactT > 0f && impactT < 1f) sin(impactT * PI).toFloat() else 0f
-
-    val zoom = 0.94f + p * 0.08f + impactPulse * 0.04f
-    val slideX = (1f - (p / 0.35f).coerceIn(0f, 1f)) * -10f
+    // Progressive left-to-right kinetic reveal from striker to ball entering the net
+    val revealFraction = (0.42f + ((p / 0.58f).coerceIn(0f, 1f)) * 0.58f).coerceIn(0.42f, 1f)
+    val zoom = 0.96f + p * 0.06f
+    val slideX = (1f - (p / 0.35f).coerceIn(0f, 1f)) * -8f
 
     Box(
         contentAlignment = Alignment.Center,
@@ -66,50 +61,6 @@ fun GoalStrikerActionStage(
             .fillMaxSize()
             .padding(vertical = 1.dp, horizontal = 2.dp),
     ) {
-        // Subtle electric broadcast rim glow behind the impact zone
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (impactPulse > 0.01f) {
-                val impactCenter = Offset(w * 0.80f, h * 0.28f)
-                val glowRadius = h * (0.55f + impactT * 0.45f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = impactPulse * 0.85f),
-                            BroadcastCyanGlow.copy(alpha = impactPulse * 0.55f),
-                            Color.Transparent,
-                        ),
-                        center = impactCenter,
-                        radius = glowRadius,
-                    ),
-                    radius = glowRadius,
-                    center = impactCenter,
-                )
-
-                // Crisp radial impact glint rays at the top corner of the net
-                val rIn = h * 0.12f
-                val rOut = h * (0.28f + impactT * 0.22f)
-                for (i in 0 until 6) {
-                    val angle = (-25.0 + i * 60.0) * PI / 180.0
-                    drawLine(
-                        color = Color.White.copy(alpha = impactPulse * 0.85f),
-                        start = Offset(
-                            impactCenter.x + cos(angle).toFloat() * rIn,
-                            impactCenter.y + sin(angle).toFloat() * rIn,
-                        ),
-                        end = Offset(
-                            impactCenter.x + cos(angle).toFloat() * rOut,
-                            impactCenter.y + sin(angle).toFloat() * rOut,
-                        ),
-                        strokeWidth = (h * 0.042f).coerceAtLeast(1.2f),
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-        }
-
-        // High-res pro white striker-shooting-into-net silhouette with smooth progressive reveal
         Image(
             painter = painterResource(id = R.drawable.ic_goal_striker_shot),
             contentDescription = null,

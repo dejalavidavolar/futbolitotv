@@ -2,11 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -362,31 +357,20 @@ fun ChampionsReplayTransitionOverlay(
 }
 
 /**
- * Sleek flush-right holographic glass "REPETICIÓN" badge designed to match the exact
- * translucent cyan-indigo-violet-magenta UEFA Champions League Starball transition aesthetic.
+ * Light, airy, unobtrusive flush-right frosted glass "REPETICIÓN" tag matching
+ * the translucent cyan-violet-magenta UEFA Champions League aesthetic without
+ * overpowering the match action (and with zero continuous GPU animation cost).
  */
 @Composable
 fun ReplayCornerBadge(modifier: Modifier = Modifier) {
-    val infiniteTransition = rememberInfiniteTransition(label = "replay_badge_shimmer")
-    val shimmerShift by infiniteTransition.animateFloat(
-        initialValue = -0.3f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "replay_shimmer_shift",
-    )
-
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.height(34.dp),
+        modifier = modifier.height(26.dp),
     ) {
-        // Custom angled holographic frosted-glass trapezoid flush cleanly to the right edge
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
-            val slant = 12.dp.toPx()
+            val slant = 9.dp.toPx()
 
             val badgePath = Path().apply {
                 moveTo(slant, 0f)
@@ -396,78 +380,46 @@ fun ReplayCornerBadge(modifier: Modifier = Modifier) {
                 close()
             }
 
-            // 1. Translucent deep cosmic-glass body with cyan -> violet -> magenta tint
+            // Soft, airy frosted glass fill (~46% opacity so the pitch stays clean)
             drawPath(
                 path = badgePath,
                 brush = Brush.linearGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xCC112A6E),
-                        0.42f to Color(0xD835208A),
-                        0.78f to Color(0xD66224AA),
-                        1.00f to Color(0xCC8A26B8),
+                    colors = listOf(
+                        Color(0x7014245C),
+                        Color(0x782D1F6E),
+                        Color(0x7054248A),
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(w, h),
                 ),
             )
 
-            // 2. Subtle animated prismatic light reflection gliding across the glass
-            clipPath(badgePath) {
-                val beamX = w * shimmerShift
-                val beamW = w * 0.36f
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            GlassAquaCyan.copy(alpha = 0.22f),
-                            Color.White.copy(alpha = 0.20f),
-                            GlassMagenta.copy(alpha = 0.18f),
-                            Color.Transparent,
-                        ),
-                        start = Offset(beamX - beamW, 0f),
-                        end = Offset(beamX + beamW, h),
-                    ),
-                )
-            }
-
-            // 3. Top, left-angled, and bottom glowing cyan-violet-magenta crystal border
+            // Delicate translucent cyan -> violet -> magenta 1dp crystal hairline
             val borderPath = Path().apply {
-                moveTo(w, 0.75.dp.toPx())
-                lineTo(slant, 0.75.dp.toPx())
-                lineTo(1.dp.toPx(), h - 0.75.dp.toPx())
-                lineTo(w, h - 0.75.dp.toPx())
+                moveTo(w, 0.5.dp.toPx())
+                lineTo(slant, 0.5.dp.toPx())
+                lineTo(0.75.dp.toPx(), h - 0.5.dp.toPx())
+                lineTo(w, h - 0.5.dp.toPx())
             }
             drawPath(
                 path = borderPath,
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        GlassAquaCyan,
-                        GlassSkyBlue,
-                        GlassAmethyst,
-                        GlassMagenta,
+                        GlassAquaCyan.copy(alpha = 0.62f),
+                        GlassAmethyst.copy(alpha = 0.52f),
+                        GlassMagenta.copy(alpha = 0.55f),
                     ),
                 ),
-                style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Miter, cap = StrokeCap.Butt),
-            )
-
-            // 4. Luminous angled left cyan-white edge accent
-            drawLine(
-                brush = Brush.verticalGradient(
-                    colors = listOf(GlassEdgeWhite, GlassAquaCyan),
-                ),
-                start = Offset(slant + 1.5.dp.toPx(), 1.dp.toPx()),
-                end = Offset(2.5.dp.toPx(), h - 1.dp.toPx()),
-                strokeWidth = 2.4.dp.toPx(),
-                cap = StrokeCap.Butt,
+                style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Miter, cap = StrokeCap.Butt),
             )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 18.dp, end = 16.dp),
+            modifier = Modifier.padding(start = 13.dp, end = 11.dp),
         ) {
-            // Matching miniature translucent holographic 5-pointed UEFA star emblem
-            Canvas(modifier = Modifier.size(16.dp)) {
+            // Subtle miniature 5-pointed star outline
+            Canvas(modifier = Modifier.size(11.dp)) {
                 val rOuter = size.minDimension * 0.48f
                 val rInner = rOuter * 0.45f
                 val cx = size.width / 2f
@@ -484,29 +436,25 @@ fun ReplayCornerBadge(modifier: Modifier = Modifier) {
                 }
                 drawPath(
                     path = starPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(GlassAquaCyan, GlassAmethyst, GlassMagenta),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
+                    color = GlassAquaCyan.copy(alpha = 0.35f),
                 )
                 drawPath(
                     path = starPath,
-                    color = GlassEdgeWhite.copy(alpha = 0.92f),
-                    style = Stroke(width = 1.1.dp.toPx(), join = StrokeJoin.Round),
+                    color = Color.White.copy(alpha = 0.80f),
+                    style = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round),
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Text(
                 text = stringResource(R.string.badge_replay),
-                color = Color.White,
+                color = Color.White.copy(alpha = 0.88f),
                 style = TextStyle(
                     fontFamily = StudioSansFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    letterSpacing = 1.8.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.5.sp,
                 ),
                 maxLines = 1,
             )

@@ -16,7 +16,6 @@ import com.example.model.OverlayConfig
 import com.example.model.StreamSettings
 import com.example.model.TeamInfo
 import com.example.model.VideoProfile
-import com.example.model.YouTubePrivacy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -28,8 +27,6 @@ data class PersistedStudioConfig(
     val matchDefaults: MatchState,
     val overlay: OverlayConfig,
     val streamSettings: StreamSettings,
-    val savedYoutubeEmail: String?,
-    val savedYoutubeChannel: String?,
 )
 
 class StudioPreferencesRepository(private val context: Context) {
@@ -61,12 +58,9 @@ class StudioPreferencesRepository(private val context: Context) {
 
         val RTMP_URL = stringPreferencesKey("rtmp_url")
         val STREAM_KEY = stringPreferencesKey("stream_key")
-        val BROADCAST_TITLE = stringPreferencesKey("broadcast_title")
-        val BROADCAST_PRIVACY = stringPreferencesKey("broadcast_privacy")
         val VIDEO_PROFILE = stringPreferencesKey("video_profile")
+        val SAVE_RECORDING_TO_DEVICE = booleanPreferencesKey("save_recording_to_device")
         val AUTO_HIDE_HUD = booleanPreferencesKey("auto_hide_hud")
-        val YOUTUBE_EMAIL = stringPreferencesKey("youtube_email")
-        val YOUTUBE_CHANNEL = stringPreferencesKey("youtube_channel")
     }
 
     val configFlow: Flow<PersistedStudioConfig> = context.studioDataStore.data.map { prefs ->
@@ -94,10 +88,6 @@ class StudioPreferencesRepository(private val context: Context) {
             runCatching { VideoProfile.valueOf(it) }.getOrNull()
         } ?: VideoProfile.HD_720_30
 
-        val privacy = prefs[Keys.BROADCAST_PRIVACY]?.let {
-            runCatching { YouTubePrivacy.valueOf(it) }.getOrNull()
-        } ?: YouTubePrivacy.PUBLIC
-
         PersistedStudioConfig(
             matchDefaults = MatchState(
                 home = home,
@@ -120,13 +110,10 @@ class StudioPreferencesRepository(private val context: Context) {
             streamSettings = StreamSettings(
                 rtmpUrl = prefs[Keys.RTMP_URL] ?: StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
                 streamKey = prefs[Keys.STREAM_KEY] ?: "",
-                broadcastTitle = prefs[Keys.BROADCAST_TITLE] ?: "",
-                broadcastPrivacy = privacy,
                 videoProfile = profile,
+                saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: false,
                 autoHideHud = prefs[Keys.AUTO_HIDE_HUD] ?: true,
             ),
-            savedYoutubeEmail = prefs[Keys.YOUTUBE_EMAIL]?.takeIf { it.isNotBlank() },
-            savedYoutubeChannel = prefs[Keys.YOUTUBE_CHANNEL]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -201,17 +188,9 @@ class StudioPreferencesRepository(private val context: Context) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.RTMP_URL] = settings.rtmpUrl
             prefs[Keys.STREAM_KEY] = settings.streamKey
-            prefs[Keys.BROADCAST_TITLE] = settings.broadcastTitle
-            prefs[Keys.BROADCAST_PRIVACY] = settings.broadcastPrivacy.name
             prefs[Keys.VIDEO_PROFILE] = settings.videoProfile.name
+            prefs[Keys.SAVE_RECORDING_TO_DEVICE] = settings.saveRecordingToDevice
             prefs[Keys.AUTO_HIDE_HUD] = settings.autoHideHud
-        }
-    }
-
-    suspend fun saveYoutubeAccount(email: String?, channelTitle: String?) {
-        context.studioDataStore.edit { prefs ->
-            prefs[Keys.YOUTUBE_EMAIL] = email.orEmpty()
-            prefs[Keys.YOUTUBE_CHANNEL] = channelTitle.orEmpty()
         }
     }
 }

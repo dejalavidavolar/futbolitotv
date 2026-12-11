@@ -4,17 +4,20 @@
     <!-- Broadcast status -->
     <string name="status_connecting">CONECTANDO…</string>
     <string name="status_live">EN VIVO</string>
+    <string name="status_recording">GRABANDO</string>
 
     <!-- Main actions -->
     <string name="action_go_live">Transmitir</string>
     <string name="action_stop_live">Detener</string>
+    <string name="action_record_local">Grabar video</string>
+    <string name="action_stop_recording">Detener grabación</string>
     <string name="action_settings">Ajustes</string>
     <string name="action_eco_screen">Pantalla Eco</string>
     <string name="action_play_clock">Iniciar reloj</string>
     <string name="action_pause_clock">Pausar reloj</string>
     <string name="action_close">Cerrar</string>
     <string name="action_grant_camera">Activar cámara y audio</string>
-    <string name="action_configure_youtube">Configurar YouTube</string>
+    <string name="action_configure_youtube">Configurar RTMP</string>
     <string name="action_paste">Pegar</string>
     <string name="action_copy">Copiar</string>
     <string name="action_reset_match">Reiniciar partido</string>
@@ -56,7 +59,6 @@
     <string name="label_watermark_size">Tamaño del ícono</string>
     <string name="label_watermark_pos_x">Posición horizontal (Izq ↔ Der)</string>
     <string name="label_watermark_pos_y">Posición vertical (Arr ↔ Abj)</string>
-    <string name="action_reset_position">Restablecer posición</string>
     <string name="action_pick_watermark_icon">Elegir ícono</string>
     <string name="action_change_watermark_icon">Cambiar ícono</string>
 
@@ -77,21 +79,19 @@
     <string name="action_stop_audio">Detener audio</string>
     <string name="action_delete_audio">Eliminar audio</string>
 
-    <!-- YouTube & Video Profile settings -->
-    <string name="section_youtube_native">Cuenta de YouTube</string>
-    <string name="action_connect_youtube_account">Elegir cuenta de Google del dispositivo</string>
-    <string name="action_change_youtube_account">Cambiar cuenta</string>
-    <string name="action_disconnect_youtube">Desconectar</string>
-    <string name="oauth_sha_card_title">Datos para autorizar en Google Cloud Console</string>
-    <string name="label_broadcast_title">Título de la transmisión</string>
-    <string name="label_broadcast_privacy">Privacidad en YouTube</string>
-    <string name="privacy_public">Público</string>
-    <string name="privacy_unlisted">No listado</string>
-    <string name="privacy_private">Privado</string>
-    <string name="label_manual_rtmp_toggle">Configuración manual por clave RTMP</string>
+    <!-- YouTube RTMP, Speed Test, Recording & Video Profile settings -->
+    <string name="section_rtmp_stream">Transmisión por RTMP</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
     <string name="placeholder_stream_key">xxxx-xxxx-xxxx-xxxx-xxxx</string>
+    <string name="section_connection_test">Test de conexión</string>
+    <string name="action_run_speed_test">Probar velocidad de subida</string>
+    <string name="action_testing_connection">Midiendo conexión…</string>
+    <string name="label_upload_speed">Subida</string>
+    <string name="label_latency">Latencia</string>
+    <string name="label_recommended_mode">Modo recomendado</string>
+    <string name="badge_recommended">Recomendado</string>
+    <string name="action_apply_recommended">Aplicar recomendado</string>
     <string name="section_video_profile">Perfil de video</string>
     <string name="profile_720_30_title">720p · 30fps</string>
     <string name="profile_720_30_desc">2.5 Mbps · Eco</string>
@@ -101,11 +101,14 @@
     <string name="profile_1080_30_desc">4.5 Mbps · Full HD</string>
     <string name="profile_1080_60_title">1080p · 60fps</string>
     <string name="profile_1080_60_desc">6.5 Mbps · Máxima fluidez</string>
+    <string name="section_local_recording">Guardar video en el dispositivo</string>
+    <string name="label_save_recording">Guardar copia del video al transmitir</string>
+    <string name="subtitle_save_recording">Guarda el partido en MP4 con marcador y repeticiones en Películas/Sueños TV.</string>
     <string name="section_behavior">Interfaz en directo</string>
     <string name="label_auto_hide_hud">Ocultar controles automáticamente al transmitir</string>
 
     <!-- Errors & permissions -->
     <string name="camera_permission_title">Cámara lista para el partido</string>
-    <string name="camera_permission_desc">Activa la cámara y el micrófono para ver la cancha en vivo y transmitir a YouTube con tu marcador.</string>
+    <string name="camera_permission_desc">Activa la cámara y el micrófono para ver la cancha en vivo, grabar partidos y transmitir por RTMP.</string>
     <string name="error_no_network">Sin conexión a internet. Verifica tus datos móviles o Wi-Fi.</string>
 </resources>

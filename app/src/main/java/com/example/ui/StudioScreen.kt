@@ -1,14 +1,12 @@
 package com.example.ui
 
 import android.Manifest
-import android.accounts.AccountManager
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,14 +61,6 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SoftSilver
 import com.example.viewmodel.StudioViewModel
-import com.example.youtube.NativeYouTubeTokenResult
-import com.example.youtube.YouTubeAccountAuthHelper
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
-import com.google.android.gms.common.api.Scope
-import kotlinx.coroutines.launch
 
 @Composable
 fun StudioScreen(
@@ -80,9 +69,6 @@ fun StudioScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
-    val scope = rememberCoroutineScope()
-
-    var pendingAccountEmail by remember { mutableStateOf<String?>(null) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -106,169 +92,13 @@ fun StudioScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Fallback Identity AuthorizationClient consent launcher (properly diagnoses code 8 INTERNAL_ERROR & code 10 DEVELOPER_ERROR)
-    val identityConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        val email = pendingAccountEmail ?: "Cuenta Google"
-        if (activity == null) {
-            viewModel.onYouTubeAuthFailed("No se pudo completar la autorización de YouTube.")
-            return@rememberLauncherForActivityResult
-        }
-        try {
-            val authResult = Identity.getAuthorizationClient(activity)
-                .getAuthorizationResultFromIntent(result.data)
-            val token = authResult.accessToken
-            if (result.resultCode == Activity.RESULT_OK && !token.isNullOrBlank()) {
-                viewModel.onYouTubeAuthorized(email, token)
-            } else {
-                val canceled = result.resultCode == Activity.RESULT_CANCELED
-                viewModel.onYouTubeAuthFailed(
-                    errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
-                        context = context,
-                        email = email,
-                        detail = if (canceled) "cancelada o firma SHA-1 sin registrar" else null,
-                        likelyUnregistered = canceled,
-                    ),
-                    needsSignatureSetup = canceled,
-                )
-            }
-        } catch (e: ApiException) {
-            val unregistered = e.statusCode == CommonStatusCodes.INTERNAL_ERROR ||
-                e.statusCode == CommonStatusCodes.DEVELOPER_ERROR ||
-                e.statusCode == CommonStatusCodes.CANCELED
-            viewModel.onYouTubeAuthFailed(
-                errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
-                    context = context,
-                    email = email,
-                    detail = "código ${e.statusCode}",
-                    likelyUnregistered = unregistered,
-                ),
-                needsSignatureSetup = unregistered,
+    fun requireCameraAndAudio(action: () -> Unit) {
+        if (!hasCameraPermission || !hasAudioPermission) {
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
             )
-        } catch (e: Exception) {
-            viewModel.onYouTubeAuthFailed(
-                errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
-                    context = context,
-                    email = email,
-                    detail = e.message,
-                    likelyUnregistered = false,
-                ),
-                needsSignatureSetup = false,
-            )
-        }
-    }
-
-    fun launchIdentityClientFallback(email: String) {
-        val hostActivity = activity ?: return
-        // Omit setAccount() here: passing an unlinked Account directly to AuthorizationRequest triggers GMS INTERNAL_ERROR (8)
-        val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(YouTubeAccountAuthHelper.YOUTUBE_SCOPE_URI)))
-            .build()
-
-        Identity.getAuthorizationClient(hostActivity)
-            .authorize(request)
-            .addOnSuccessListener { authResult ->
-                val pendingIntent = authResult.pendingIntent
-                if (authResult.hasResolution() && pendingIntent != null) {
-                    identityConsentLauncher.launch(
-                        IntentSenderRequest.Builder(pendingIntent.intentSender).build(),
-                    )
-                } else if (!authResult.accessToken.isNullOrBlank()) {
-                    viewModel.onYouTubeAuthorized(email, authResult.accessToken!!)
-                } else {
-                    viewModel.onYouTubeAuthFailed("No se obtuvo token de acceso para $email.")
-                }
-            }
-            .addOnFailureListener { e ->
-                val code = (e as? ApiException)?.statusCode
-                val unregistered = code == CommonStatusCodes.INTERNAL_ERROR ||
-                    code == CommonStatusCodes.DEVELOPER_ERROR
-                viewModel.onYouTubeAuthFailed(
-                    errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
-                        context = context,
-                        email = email,
-                        detail = code?.let { "código $it" } ?: e.message,
-                        likelyUnregistered = unregistered,
-                    ),
-                    needsSignatureSetup = unregistered,
-                )
-            }
-    }
-
-    // Native GoogleAuthUtil UserRecoverableAuthException consent launcher
-    val googleAuthConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val email = pendingAccountEmail ?: return@rememberLauncherForActivityResult
-        if (result.resultCode == Activity.RESULT_OK) {
-            scope.launch {
-                when (val tokenRes = YouTubeAccountAuthHelper.requestAccessToken(context, email)) {
-                    is NativeYouTubeTokenResult.Success -> viewModel.onYouTubeAuthorized(email, tokenRes.accessToken)
-                    is NativeYouTubeTokenResult.NeedsConsent -> launchIdentityClientFallback(email)
-                    is NativeYouTubeTokenResult.Error -> viewModel.onYouTubeAuthFailed(
-                        tokenRes.message,
-                        needsSignatureSetup = tokenRes.isUnregisteredSignature,
-                    )
-                }
-            }
         } else {
-            launchIdentityClientFallback(email)
-        }
-    }
-
-    fun authorizeSelectedGoogleAccount(email: String) {
-        pendingAccountEmail = email
-        viewModel.onYouTubeAccountConnecting(email)
-        scope.launch {
-            when (val res = YouTubeAccountAuthHelper.requestAccessToken(context, email)) {
-                is NativeYouTubeTokenResult.Success -> {
-                    viewModel.onYouTubeAuthorized(email, res.accessToken)
-                }
-                is NativeYouTubeTokenResult.NeedsConsent -> {
-                    runCatching {
-                        googleAuthConsentLauncher.launch(res.consentIntent)
-                    }.onFailure {
-                        launchIdentityClientFallback(email)
-                    }
-                }
-                is NativeYouTubeTokenResult.Error -> {
-                    if (res.isUnregisteredSignature) {
-                        launchIdentityClientFallback(email)
-                    } else {
-                        viewModel.onYouTubeAuthFailed(res.message, needsSignatureSetup = false)
-                    }
-                }
-            }
-        }
-    }
-
-    // Native Android System Google Account Picker (lists all signed-in Google accounts on the device)
-    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank()) {
-            authorizeSelectedGoogleAccount(email)
-        } else {
-            viewModel.onYouTubeAuthFailed("No se seleccionó ninguna cuenta de Google.")
-        }
-    }
-
-    fun launchNativeGoogleAccountPicker() {
-        val intent = AccountManager.newChooseAccountIntent(
-            null,
-            null,
-            arrayOf("com.google"),
-            null,
-            null,
-            null,
-            null,
-        )
-        runCatching {
-            googleAccountPickerLauncher.launch(intent)
-        }.onFailure {
-            viewModel.onYouTubeAuthFailed("No se encontraron cuentas de Google configuradas en este dispositivo.")
+            action()
         }
     }
 
@@ -412,16 +242,9 @@ fun StudioScreen(
             onSelectZoom = { viewModel.setZoomRatio(it) },
             onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
             onToggleClock = { viewModel.toggleMatchClock() },
-            onToggleBroadcast = {
-                if (!hasCameraPermission || !hasAudioPermission) {
-                    permissionLauncher.launch(
-                        arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
-                    )
-                } else {
-                    viewModel.toggleBroadcast()
-                }
-            },
+            onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
             onDismissError = { viewModel.dismissStreamError() },
+            onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
@@ -460,15 +283,15 @@ fun StudioScreen(
             onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
             onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },
             onRemoveGoalAudioClip = { clipId -> viewModel.removeGoalAudioClip(clipId) },
-            onChooseYouTubeAccount = { launchNativeGoogleAccountPicker() },
-            onDisconnectYouTubeAccount = { viewModel.disconnectYouTubeAccount() },
-            onUpdateBroadcastTitle = { title -> viewModel.updateStreamSettings { it.copy(broadcastTitle = title) } },
-            onSelectBroadcastPrivacy = { privacy -> viewModel.selectBroadcastPrivacy(privacy) },
             onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
             onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
+            onRunConnectionTest = { viewModel.runConnectionSpeedTest() },
+            onApplyRecommendedProfile = { viewModel.applyRecommendedVideoProfile() },
             onSelectVideoProfile = { viewModel.selectVideoProfile(it) },
+            onToggleSaveRecording = { enabled -> viewModel.toggleSaveRecordingToDevice(enabled) },
+            onToggleLocalRecording = { requireCameraAndAudio { viewModel.toggleLocalRecording() } },
             onToggleAutoHideHud = { auto -> viewModel.updateStreamSettings { it.copy(autoHideHud = auto) } },
-            onStartBroadcast = { viewModel.toggleBroadcast() },
+            onStartBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
         )
     }
 }
