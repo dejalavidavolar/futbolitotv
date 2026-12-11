@@ -1,7 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
 import android.content.pm.ActivityInfo
@@ -106,7 +105,7 @@ fun StudioScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Fallback Identity AuthorizationClient consent launcher (inspects ApiException even if canceled)
+    // Fallback Identity AuthorizationClient consent launcher (properly diagnoses code 8 INTERNAL_ERROR & code 10 DEVELOPER_ERROR)
     val identityConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
@@ -122,42 +121,47 @@ fun StudioScreen(
             if (result.resultCode == Activity.RESULT_OK && !token.isNullOrBlank()) {
                 viewModel.onYouTubeAuthorized(email, token)
             } else {
+                val canceled = result.resultCode == Activity.RESULT_CANCELED
                 viewModel.onYouTubeAuthFailed(
-                    YouTubeAccountAuthHelper.buildSignatureAwareError(
+                    errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
                         context = context,
                         email = email,
-                        detail = if (result.resultCode == Activity.RESULT_CANCELED) "cancelada por el usuario o firma no autorizada" else null,
-                        likelyUnregistered = result.resultCode == Activity.RESULT_CANCELED,
+                        detail = if (canceled) "cancelada o firma SHA-1 sin registrar" else null,
+                        likelyUnregistered = canceled,
                     ),
+                    needsSignatureSetup = canceled,
                 )
             }
         } catch (e: ApiException) {
-            val unregistered = e.statusCode == CommonStatusCodes.DEVELOPER_ERROR ||
+            val unregistered = e.statusCode == CommonStatusCodes.INTERNAL_ERROR ||
+                e.statusCode == CommonStatusCodes.DEVELOPER_ERROR ||
                 e.statusCode == CommonStatusCodes.CANCELED
             viewModel.onYouTubeAuthFailed(
-                YouTubeAccountAuthHelper.buildSignatureAwareError(
+                errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
                     context = context,
                     email = email,
                     detail = "código ${e.statusCode}",
                     likelyUnregistered = unregistered,
                 ),
+                needsSignatureSetup = unregistered,
             )
         } catch (e: Exception) {
             viewModel.onYouTubeAuthFailed(
-                YouTubeAccountAuthHelper.buildSignatureAwareError(
+                errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
                     context = context,
                     email = email,
                     detail = e.message,
                     likelyUnregistered = false,
                 ),
+                needsSignatureSetup = false,
             )
         }
     }
 
     fun launchIdentityClientFallback(email: String) {
         val hostActivity = activity ?: return
+        // Omit setAccount() here: passing an unlinked Account directly to AuthorizationRequest triggers GMS INTERNAL_ERROR (8)
         val request = AuthorizationRequest.builder()
-            .setAccount(Account(email, "com.google"))
             .setRequestedScopes(listOf(Scope(YouTubeAccountAuthHelper.YOUTUBE_SCOPE_URI)))
             .build()
 
@@ -177,14 +181,16 @@ fun StudioScreen(
             }
             .addOnFailureListener { e ->
                 val code = (e as? ApiException)?.statusCode
-                val unregistered = code == CommonStatusCodes.DEVELOPER_ERROR
+                val unregistered = code == CommonStatusCodes.INTERNAL_ERROR ||
+                    code == CommonStatusCodes.DEVELOPER_ERROR
                 viewModel.onYouTubeAuthFailed(
-                    YouTubeAccountAuthHelper.buildSignatureAwareError(
+                    errorMessage = YouTubeAccountAuthHelper.buildSignatureAwareError(
                         context = context,
                         email = email,
                         detail = code?.let { "código $it" } ?: e.message,
                         likelyUnregistered = unregistered,
                     ),
+                    needsSignatureSetup = unregistered,
                 )
             }
     }
@@ -199,11 +205,13 @@ fun StudioScreen(
                 when (val tokenRes = YouTubeAccountAuthHelper.requestAccessToken(context, email)) {
                     is NativeYouTubeTokenResult.Success -> viewModel.onYouTubeAuthorized(email, tokenRes.accessToken)
                     is NativeYouTubeTokenResult.NeedsConsent -> launchIdentityClientFallback(email)
-                    is NativeYouTubeTokenResult.Error -> viewModel.onYouTubeAuthFailed(tokenRes.message)
+                    is NativeYouTubeTokenResult.Error -> viewModel.onYouTubeAuthFailed(
+                        tokenRes.message,
+                        needsSignatureSetup = tokenRes.isUnregisteredSignature,
+                    )
                 }
             }
         } else {
-            // Try Identity AuthorizationClient once in case OEM Play Services prefers it
             launchIdentityClientFallback(email)
         }
     }
@@ -225,10 +233,9 @@ fun StudioScreen(
                 }
                 is NativeYouTubeTokenResult.Error -> {
                     if (res.isUnregisteredSignature) {
-                        // Also probe AuthorizationClient in case Play Services allows it; otherwise report clear SHA-1
                         launchIdentityClientFallback(email)
                     } else {
-                        viewModel.onYouTubeAuthFailed(res.message)
+                        viewModel.onYouTubeAuthFailed(res.message, needsSignatureSetup = false)
                     }
                 }
             }
@@ -422,13 +429,15 @@ fun StudioScreen(
             state = state,
             onSelectTab = { viewModel.openSetupSheet(it) },
             onDismiss = { viewModel.closeSetupSheet() },
-            onUpdateTeam = { isHome, name, abbr, color, clearLogo ->
-                viewModel.updateTeam(isHome, name, abbr, color, clearLogo)
+            onUpdateTeam = { isHome, name, abbr, color, secondaryColor, clearLogo ->
+                viewModel.updateTeam(isHome, name, abbr, color, secondaryColor, clearLogo)
             },
             onPickTeamLogo = { isHome, uri -> viewModel.persistPickedTeamLogo(isHome, uri) },
             onResetMatch = { viewModel.resetMatch() },
             onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
+            onUpdateScoreboardScale = { scale -> viewModel.updateScoreboardScale(scale) },
             onToggleWatermark = { show -> viewModel.updateOverlay { it.copy(showWatermark = show) } },
+            onUpdateWatermarkSize = { sizeDp -> viewModel.updateWatermarkSize(sizeDp) },
             onPickWatermarkLogo = { uri -> viewModel.persistPickedWatermarkLogo(uri) },
             onClearWatermarkLogo = { viewModel.clearWatermarkLogo() },
             onChooseYouTubeAccount = { launchNativeGoogleAccountPicker() },

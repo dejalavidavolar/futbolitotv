@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -33,15 +34,19 @@ class StudioPreferencesRepository(private val context: Context) {
         val HOME_NAME = stringPreferencesKey("home_name")
         val HOME_ABBR = stringPreferencesKey("home_abbr")
         val HOME_COLOR = longPreferencesKey("home_color")
+        val HOME_SECONDARY_COLOR = longPreferencesKey("home_secondary_color")
         val HOME_LOGO = stringPreferencesKey("home_logo")
         val AWAY_NAME = stringPreferencesKey("away_name")
         val AWAY_ABBR = stringPreferencesKey("away_abbr")
         val AWAY_COLOR = longPreferencesKey("away_color")
+        val AWAY_SECONDARY_COLOR = longPreferencesKey("away_secondary_color")
         val AWAY_LOGO = stringPreferencesKey("away_logo")
 
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
+        val SCOREBOARD_SCALE = floatPreferencesKey("scoreboard_scale")
         val SHOW_WATERMARK = booleanPreferencesKey("show_watermark")
         val WATERMARK_LOGO = stringPreferencesKey("watermark_logo")
+        val WATERMARK_SIZE_DP = floatPreferencesKey("watermark_size_dp")
 
         val RTMP_URL = stringPreferencesKey("rtmp_url")
         val STREAM_KEY = stringPreferencesKey("stream_key")
@@ -61,13 +66,15 @@ class StudioPreferencesRepository(private val context: Context) {
         val home = TeamInfo(
             name = prefs[Keys.HOME_NAME] ?: "Mi Equipo",
             abbreviation = prefs[Keys.HOME_ABBR] ?: "LOC",
-            colorArgb = prefs[Keys.HOME_COLOR] ?: 0xFFE50914L,
+            colorArgb = prefs[Keys.HOME_COLOR] ?: 0xFF00E676L,
+            secondaryColorArgb = prefs[Keys.HOME_SECONDARY_COLOR] ?: 0xFFF8FAFCL,
             logoUri = homeLogo,
         )
         val away = TeamInfo(
             name = prefs[Keys.AWAY_NAME] ?: "Rival",
             abbreviation = prefs[Keys.AWAY_ABBR] ?: "VIS",
             colorArgb = prefs[Keys.AWAY_COLOR] ?: 0xFF2563EBL,
+            secondaryColorArgb = prefs[Keys.AWAY_SECONDARY_COLOR] ?: 0xFFF8FAFCL,
             logoUri = awayLogo,
         )
 
@@ -83,8 +90,10 @@ class StudioPreferencesRepository(private val context: Context) {
             matchDefaults = MatchState(home = home, away = away),
             overlay = OverlayConfig(
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
+                scoreboardScale = (prefs[Keys.SCOREBOARD_SCALE] ?: 1.0f).coerceIn(0.70f, 1.50f),
                 showWatermark = prefs[Keys.SHOW_WATERMARK] ?: true,
                 watermarkLogoUri = watermarkLogo,
+                watermarkSizeDp = (prefs[Keys.WATERMARK_SIZE_DP] ?: 46f).coerceIn(24f, 96f),
             ),
             streamSettings = StreamSettings(
                 rtmpUrl = prefs[Keys.RTMP_URL] ?: StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
@@ -101,7 +110,6 @@ class StudioPreferencesRepository(private val context: Context) {
 
     private fun sanitizePersistedMediaUri(raw: String?): String? {
         val value = raw?.takeIf { it.isNotBlank() } ?: return null
-        // Local copied files are verified on disk; legacy expired content:// picker URIs are discarded cleanly
         if (value.startsWith("content://")) return null
         return if (LocalMediaStorage.resolveExistingFile(value) != null) value else null
     }
@@ -111,10 +119,12 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.HOME_NAME] = match.home.name
             prefs[Keys.HOME_ABBR] = match.home.abbreviation
             prefs[Keys.HOME_COLOR] = match.home.colorArgb
+            prefs[Keys.HOME_SECONDARY_COLOR] = match.home.secondaryColorArgb
             prefs[Keys.HOME_LOGO] = match.home.logoUri.orEmpty()
             prefs[Keys.AWAY_NAME] = match.away.name
             prefs[Keys.AWAY_ABBR] = match.away.abbreviation
             prefs[Keys.AWAY_COLOR] = match.away.colorArgb
+            prefs[Keys.AWAY_SECONDARY_COLOR] = match.away.secondaryColorArgb
             prefs[Keys.AWAY_LOGO] = match.away.logoUri.orEmpty()
         }
     }
@@ -122,8 +132,10 @@ class StudioPreferencesRepository(private val context: Context) {
     suspend fun saveOverlayConfig(overlay: OverlayConfig) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.SHOW_SCOREBOARD] = overlay.showScoreboard
+            prefs[Keys.SCOREBOARD_SCALE] = overlay.scoreboardScale
             prefs[Keys.SHOW_WATERMARK] = overlay.showWatermark
             prefs[Keys.WATERMARK_LOGO] = overlay.watermarkLogoUri.orEmpty()
+            prefs[Keys.WATERMARK_SIZE_DP] = overlay.watermarkSizeDp
         }
     }
 

@@ -22,7 +22,7 @@ sealed interface NativeYouTubeTokenResult {
 /**
  * Native Android Google Account -> YouTube OAuth 2.0 helper using GoogleAuthUtil
  * (from play-services-auth) with UserRecoverableAuthException consent handling and
- * exact APK signing SHA-1 diagnostics for sideloaded builds.
+ * exact APK signing SHA-1 diagnostics (including Play Services INTERNAL_ERROR code 8).
  */
 object YouTubeAccountAuthHelper {
 
@@ -52,7 +52,8 @@ object YouTubeAccountAuthHelper {
             val raw = authEx.message.orEmpty()
             val likelyShaMismatch = raw.contains("Unknown", ignoreCase = true) ||
                 raw.contains("UNREGISTERED", ignoreCase = true) ||
-                raw.contains("DEVELOPER_ERROR", ignoreCase = true)
+                raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                raw.contains("INTERNAL_ERROR", ignoreCase = true)
             NativeYouTubeTokenResult.Error(
                 message = buildSignatureAwareError(context, accountEmail, raw, likelyShaMismatch),
                 isUnregisteredSignature = likelyShaMismatch,
@@ -85,9 +86,8 @@ object YouTubeAccountAuthHelper {
         detail: String?,
         likelyUnregistered: Boolean,
     ): String {
-        val sha1 = getAppSigningSha1(context)
-        return if (likelyUnregistered && sha1 != null) {
-            "Google rechazó la firma de esta APK para $email. Registra el paquete ${context.packageName} con SHA-1 $sha1 en Google Cloud Console (cliente OAuth Android) o usa la clave RTMP manual abajo."
+        return if (likelyUnregistered) {
+            "Google rechazó la autorización para $email (${detail ?: "firma no registrada"}). Registra el paquete y la huella SHA-1 de abajo en Google Cloud Console (cliente OAuth Android + YouTube Data API v3), o usa la clave RTMP manual."
         } else if (!detail.isNullOrBlank()) {
             "No se pudo autorizar YouTube para $email ($detail). Puedes usar la clave RTMP manual abajo."
         } else {

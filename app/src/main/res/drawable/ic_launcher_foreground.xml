@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_suenos_camera_pitch_1796994694952"
+        android:drawable="@drawable/ic_suenos_cam_ball_1797005344712"
         android:gravity="center" />
 </layer-list>

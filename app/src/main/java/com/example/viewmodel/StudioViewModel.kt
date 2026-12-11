@@ -67,7 +67,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             pushOverlayToEncoder()
 
-            // Silently restore YouTube access token if user already authorized their device account earlier
             val savedEmail = saved.savedYoutubeEmail
             if (!savedEmail.isNullOrBlank()) {
                 val silentToken = YouTubeAccountAuthHelper.trySilentToken(appContext, savedEmail)
@@ -164,6 +163,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     accountEmail = email,
                     isConnectingAccount = true,
                     statusNote = "Verificando canal de YouTube…",
+                    needsSignatureSetup = false,
                 ),
             )
         }
@@ -178,6 +178,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         accessToken = accessToken,
                         isConnectingAccount = true,
                         statusNote = "Obteniendo datos de tu canal…",
+                        needsSignatureSetup = false,
                     ),
                 )
             }
@@ -192,6 +193,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             accessToken = accessToken,
                             isConnectingAccount = false,
                             statusNote = "Conectado y listo para transmitir",
+                            needsSignatureSetup = false,
                         ),
                     )
                 }
@@ -204,6 +206,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             accessToken = accessToken,
                             isConnectingAccount = false,
                             statusNote = e.message ?: "No se pudo consultar el canal de YouTube.",
+                            needsSignatureSetup = false,
                         ),
                     )
                 }
@@ -211,12 +214,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onYouTubeAuthFailed(errorMessage: String) {
+    fun onYouTubeAuthFailed(errorMessage: String, needsSignatureSetup: Boolean = false) {
         _uiState.update {
             it.copy(
                 youtubeAccount = it.youtubeAccount.copy(
                     isConnectingAccount = false,
                     statusNote = errorMessage,
+                    needsSignatureSetup = needsSignatureSetup,
                 ),
             )
         }
@@ -341,7 +345,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Match Controls (In-scoreboard Champions Goal Animation on +1, open-ended ascending clock) ---
+    // --- Match Controls (Exact GIF-paced Silhouette Goal Animations on +1) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
@@ -367,6 +371,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 teamLogoUri = scorer.logoUri,
                 scoreLine = "${match.home.abbreviation} ${match.home.score} - ${match.away.score} ${match.away.abbreviation}",
                 accentColorArgb = scorer.colorArgb,
+                secondaryColorArgb = scorer.secondaryColorArgb,
+                durationMs = if (isHome) 3_680L else 3_240L,
             )
         } else {
             pushOverlayToEncoder()
@@ -380,7 +386,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         teamLogoUri: String?,
         scoreLine: String,
         accentColorArgb: Long,
-        durationMs: Long = 4_250L,
+        secondaryColorArgb: Long,
+        durationMs: Long,
     ) {
         val banner = GoalBanner(
             id = ++bannerIdCounter,
@@ -390,6 +397,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             teamLogoUri = teamLogoUri,
             scoreLine = scoreLine,
             accentColorArgb = accentColorArgb,
+            secondaryColorArgb = secondaryColorArgb,
         )
         _uiState.update { it.copy(match = it.match.copy(activeGoalBanner = banner)) }
         pushOverlayToEncoder()
@@ -457,6 +465,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         name: String? = null,
         abbreviation: String? = null,
         colorArgb: Long? = null,
+        secondaryColorArgb: Long? = null,
         clearLogo: Boolean = false,
     ) {
         _uiState.update { state ->
@@ -465,6 +474,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 name = name ?: cur.name,
                 abbreviation = (abbreviation ?: cur.abbreviation).uppercase().take(3),
                 colorArgb = colorArgb ?: cur.colorArgb,
+                secondaryColorArgb = secondaryColorArgb ?: cur.secondaryColorArgb,
                 logoUri = if (clearLogo) null else cur.logoUri,
             )
             val newMatch = if (isHome) state.match.copy(home = updated) else state.match.copy(away = updated)
@@ -520,6 +530,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state -> state.copy(overlay = transform(state.overlay)) }
         viewModelScope.launch { repository.saveOverlayConfig(_uiState.value.overlay) }
         pushOverlayToEncoder()
+    }
+
+    fun updateScoreboardScale(scale: Float) = updateOverlay {
+        it.copy(scoreboardScale = scale.coerceIn(0.70f, 1.50f))
+    }
+
+    fun updateWatermarkSize(sizeDp: Float) = updateOverlay {
+        it.copy(watermarkSizeDp = sizeDp.coerceIn(24f, 96f))
     }
 
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {

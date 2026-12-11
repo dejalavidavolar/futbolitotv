@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -52,6 +53,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -68,8 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -92,6 +97,9 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SoftSilver
+import com.example.ui.theme.TelemetryMonoFont
+import com.example.youtube.YouTubeAccountAuthHelper
+import kotlin.math.roundToInt
 
 private enum class ImagePickTarget {
     HOME_LOGO,
@@ -101,10 +109,10 @@ private enum class ImagePickTarget {
 
 /**
  * Clean 4-tab unified Setup Sheet:
- * 1. Partido (Rival + Reiniciar partido)
- * 2. Gráficos (Champions League scoreboard preview + Icon-only transparent watermark)
- * 3. YouTube & Eco (Native Google account picker + YouTube Live + 4 Video Profiles)
- * 4. Mi equipo (Persistent Home team configuration)
+ * 1. Partido (Rival with 2 colors + Reiniciar partido)
+ * 2. Gráficos (Configurable-size Champions scoreboard + Configurable-size transparent watermark icon)
+ * 3. YouTube (Native Google account + SHA-1 diagnostics + Manual RTMP + 4 Video Profiles)
+ * 4. Mi equipo (Persistent Home team with 2 colors + Emblem)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,11 +121,20 @@ fun SetupModalSheet(
     state: StudioUiState,
     onSelectTab: (SetupTab) -> Unit,
     onDismiss: () -> Unit,
-    onUpdateTeam: (isHome: Boolean, name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
+    onUpdateTeam: (
+        isHome: Boolean,
+        name: String?,
+        abbr: String?,
+        color: Long?,
+        secondaryColor: Long?,
+        clearLogo: Boolean,
+    ) -> Unit,
     onPickTeamLogo: (isHome: Boolean, sourceUri: Uri) -> Unit,
     onResetMatch: () -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
+    onUpdateScoreboardScale: (Float) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
+    onUpdateWatermarkSize: (Float) -> Unit,
     onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
     onClearWatermarkLogo: () -> Unit,
     onChooseYouTubeAccount: () -> Unit,
@@ -168,7 +185,6 @@ fun SetupModalSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
-            // Header row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -193,7 +209,7 @@ fun SetupModalSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 4 Segmented Pill Tabs: Partido | Gráficos | YouTube & Eco | Mi equipo
+            // 4 Segmented Pill Tabs: Partido | Gráficos | YouTube | Mi equipo
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = ObsidianContainer,
@@ -221,7 +237,7 @@ fun SetupModalSheet(
                         label = stringResource(R.string.tab_youtube),
                         selected = activeTab == SetupTab.YOUTUBE_ECO,
                         tag = "tab_youtube",
-                        modifier = Modifier.weight(1.25f),
+                        modifier = Modifier.weight(1f),
                         onClick = { onSelectTab(SetupTab.YOUTUBE_ECO) },
                     )
                     SetupTabPill(
@@ -236,7 +252,6 @@ fun SetupModalSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Scrollable Content
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
@@ -247,8 +262,8 @@ fun SetupModalSheet(
                 when (activeTab) {
                     SetupTab.MATCH -> RivalMatchTab(
                         state = state,
-                        onUpdateRival = { name, abbr, color, clear ->
-                            onUpdateTeam(false, name, abbr, color, clear)
+                        onUpdateRival = { name, abbr, color, secColor, clear ->
+                            onUpdateTeam(false, name, abbr, color, secColor, clear)
                         },
                         onPickRivalLogo = { launchPhotoPicker(ImagePickTarget.AWAY_LOGO) },
                         onResetMatch = onResetMatch,
@@ -256,11 +271,13 @@ fun SetupModalSheet(
                     SetupTab.GRAPHICS -> GraphicsSetupTab(
                         state = state,
                         onToggleShowScoreboard = onToggleShowScoreboard,
+                        onUpdateScoreboardScale = onUpdateScoreboardScale,
                         onToggleWatermark = onToggleWatermark,
+                        onUpdateWatermarkSize = onUpdateWatermarkSize,
                         onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
                         onClearWatermarkLogo = onClearWatermarkLogo,
                     )
-                    SetupTab.YOUTUBE_ECO -> YoutubeEcoSetupTab(
+                    SetupTab.YOUTUBE_ECO -> YoutubeSetupTab(
                         state = state,
                         onChooseYouTubeAccount = onChooseYouTubeAccount,
                         onDisconnectYouTubeAccount = onDisconnectYouTubeAccount,
@@ -277,8 +294,8 @@ fun SetupModalSheet(
                     )
                     SetupTab.MY_TEAM -> MyTeamTab(
                         homeTeam = state.match.home,
-                        onUpdateHome = { name, abbr, color, clear ->
-                            onUpdateTeam(true, name, abbr, color, clear)
+                        onUpdateHome = { name, abbr, color, secColor, clear ->
+                            onUpdateTeam(true, name, abbr, color, secColor, clear)
                         },
                         onPickHomeLogo = { launchPhotoPicker(ImagePickTarget.HOME_LOGO) },
                     )
@@ -322,7 +339,7 @@ private fun SetupTabPill(
 @Composable
 private fun RivalMatchTab(
     state: StudioUiState,
-    onUpdateRival: (name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
+    onUpdateRival: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
     onPickRivalLogo: () -> Unit,
     onResetMatch: () -> Unit,
 ) {
@@ -331,11 +348,12 @@ private fun RivalMatchTab(
     TeamEditorCard(
         label = stringResource(R.string.label_away_team),
         team = state.match.away,
-        onNameChange = { onUpdateRival(it, null, null, false) },
-        onAbbrChange = { onUpdateRival(null, it, null, false) },
-        onColorSelect = { onUpdateRival(null, null, it, false) },
+        onNameChange = { onUpdateRival(it, null, null, null, false) },
+        onAbbrChange = { onUpdateRival(null, it, null, null, false) },
+        onPrimaryColorSelect = { onUpdateRival(null, null, it, null, false) },
+        onSecondaryColorSelect = { onUpdateRival(null, null, null, it, false) },
         onPickLogo = onPickRivalLogo,
-        onClearLogo = { onUpdateRival(null, null, null, true) },
+        onClearLogo = { onUpdateRival(null, null, null, null, true) },
     )
 
     OutlinedButton(
@@ -353,7 +371,7 @@ private fun RivalMatchTab(
 @Composable
 private fun MyTeamTab(
     homeTeam: TeamInfo,
-    onUpdateHome: (name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
+    onUpdateHome: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
     onPickHomeLogo: () -> Unit,
 ) {
     SectionTitle(stringResource(R.string.section_my_team))
@@ -366,11 +384,12 @@ private fun MyTeamTab(
     TeamEditorCard(
         label = stringResource(R.string.label_home_team),
         team = homeTeam,
-        onNameChange = { onUpdateHome(it, null, null, false) },
-        onAbbrChange = { onUpdateHome(null, it, null, false) },
-        onColorSelect = { onUpdateHome(null, null, it, false) },
+        onNameChange = { onUpdateHome(it, null, null, null, false) },
+        onAbbrChange = { onUpdateHome(null, it, null, null, false) },
+        onPrimaryColorSelect = { onUpdateHome(null, null, it, null, false) },
+        onSecondaryColorSelect = { onUpdateHome(null, null, null, it, false) },
         onPickLogo = onPickHomeLogo,
-        onClearLogo = { onUpdateHome(null, null, null, true) },
+        onClearLogo = { onUpdateHome(null, null, null, null, true) },
     )
 }
 
@@ -380,7 +399,8 @@ private fun TeamEditorCard(
     team: TeamInfo,
     onNameChange: (String) -> Unit,
     onAbbrChange: (String) -> Unit,
-    onColorSelect: (Long) -> Unit,
+    onPrimaryColorSelect: (Long) -> Unit,
+    onSecondaryColorSelect: (Long) -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
@@ -395,12 +415,16 @@ private fun TeamEditorCard(
             modifier = Modifier.padding(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                // Split 2-color miniature badge matching the vertical scoreboard stripe
+                Column(
                     modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(team.colorArgb)),
-                )
+                        .size(width = 8.dp, height = 18.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp)),
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(team.colorArgb)))
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(team.secondaryColorArgb)))
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(text = label, style = MaterialTheme.typography.titleSmall, color = Color.White)
             }
@@ -424,36 +448,27 @@ private fun TeamEditorCard(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                JerseySwatches.forEach { argb ->
-                    val selected = team.colorArgb == argb
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(argb))
-                            .border(
-                                width = if (selected) 2.5.dp else 1.dp,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                                shape = CircleShape,
-                            )
-                            .clickable { onColorSelect(argb) },
-                    ) {
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = if (argb == 0xFFF8FAFCL || argb == 0xFFFACC15L) ObsidianBlack else Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            // Primary color (Top half of stripe)
+            Text(
+                text = stringResource(R.string.label_color_primary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MutedSlate,
+            )
+            ColorSwatchRow(
+                selectedArgb = team.colorArgb,
+                onSelect = onPrimaryColorSelect,
+            )
+
+            // Secondary color (Bottom half of stripe)
+            Text(
+                text = stringResource(R.string.label_color_secondary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MutedSlate,
+            )
+            ColorSwatchRow(
+                selectedArgb = team.secondaryColorArgb,
+                onSelect = onSecondaryColorSelect,
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -492,14 +507,53 @@ private fun TeamEditorCard(
 }
 
 @Composable
+private fun ColorSwatchRow(
+    selectedArgb: Long,
+    onSelect: (Long) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        JerseySwatches.forEach { argb ->
+            val selected = selectedArgb == argb
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .border(
+                        width = if (selected) 2.5.dp else 1.dp,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
+                        shape = CircleShape,
+                    )
+                    .clickable { onSelect(argb) },
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = if (argb == 0xFFF8FAFCL || argb == 0xFFFACC15L) ObsidianBlack else Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GraphicsSetupTab(
     state: StudioUiState,
     onToggleShowScoreboard: (Boolean) -> Unit,
+    onUpdateScoreboardScale: (Float) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
+    onUpdateWatermarkSize: (Float) -> Unit,
     onPickWatermarkLogo: () -> Unit,
     onClearWatermarkLogo: () -> Unit,
 ) {
-    // Live preview of the exact Champions League scoreboard
+    // Live scaled preview of the Champions League scoreboard
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = Color(0xFF020056),
@@ -513,20 +567,64 @@ private fun GraphicsSetupTab(
                 .horizontalScroll(rememberScrollState())
                 .padding(vertical = 20.dp, horizontal = 14.dp),
         ) {
-            ChampionsScoreboardGraphic(match = state.match)
+            ChampionsScoreboardGraphic(
+                match = state.match,
+                scale = state.overlay.scoreboardScale,
+            )
         }
     }
 
-    ToggleRow(
-        title = stringResource(R.string.label_show_scoreboard),
-        checked = state.overlay.showScoreboard,
-        onCheckedChange = onToggleShowScoreboard,
-    )
+    // Scoreboard toggle + size slider
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_show_scoreboard),
+                checked = state.overlay.showScoreboard,
+                onCheckedChange = onToggleShowScoreboard,
+            )
+            if (state.overlay.showScoreboard) {
+                val pct = (state.overlay.scoreboardScale * 100f).roundToInt()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_scoreboard_size),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SoftSilver,
+                    )
+                    Text(
+                        text = "$pct%",
+                        fontFamily = TelemetryMonoFont,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PitchEmerald,
+                    )
+                }
+                Slider(
+                    value = state.overlay.scoreboardScale,
+                    onValueChange = onUpdateScoreboardScale,
+                    valueRange = 0.70f..1.50f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = PitchEmerald,
+                        activeTrackColor = PitchEmerald,
+                        inactiveTrackColor = SlateOutline,
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("scoreboard_size_slider"),
+                )
+            }
+        }
+    }
 
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_overlays))
 
-    // Transparent Icon-Only Channel Watermark (no text field, no background pill)
+    // Transparent Icon-Only Channel Watermark + size slider
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
@@ -549,7 +647,7 @@ private fun GraphicsSetupTab(
                             model = state.overlay.watermarkLogoUri,
                             contentDescription = stringResource(R.string.label_watermark),
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(state.overlay.watermarkSizeDp.coerceIn(28f, 64f).dp),
                         )
                     }
                     OutlinedButton(
@@ -578,13 +676,46 @@ private fun GraphicsSetupTab(
                         }
                     }
                 }
+
+                // Watermark icon size slider
+                val iconPct = ((state.overlay.watermarkSizeDp / 46f) * 100f).roundToInt()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_watermark_size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SoftSilver,
+                        )
+                        Text(
+                            text = "$iconPct%",
+                            fontFamily = TelemetryMonoFont,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PitchEmerald,
+                        )
+                    }
+                    Slider(
+                        value = state.overlay.watermarkSizeDp,
+                        onValueChange = onUpdateWatermarkSize,
+                        valueRange = 24f..96f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = PitchEmerald,
+                            activeTrackColor = PitchEmerald,
+                            inactiveTrackColor = SlateOutline,
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("watermark_size_slider"),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun YoutubeEcoSetupTab(
+private fun YoutubeSetupTab(
     state: StudioUiState,
     onChooseYouTubeAccount: () -> Unit,
     onDisconnectYouTubeAccount: () -> Unit,
@@ -596,9 +727,11 @@ private fun YoutubeEcoSetupTab(
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
     var manualExpanded by remember { mutableStateOf(state.streamSettings.hasManualKey && !state.youtubeAccount.isConnected) }
+    val appSha1 = remember(context) { YouTubeAccountAuthHelper.getAppSigningSha1(context) }
 
     SectionTitle(stringResource(R.string.section_youtube_native))
 
@@ -741,6 +874,37 @@ private fun YoutubeEcoSetupTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = SoftSilver,
                     )
+                }
+
+                // Exact SHA-1 & Package Copy card when Play Services returns code 8 / 10 on sideloaded builds
+                if (state.youtubeAccount.needsSignatureSetup && !appSha1.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianBlack,
+                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.oauth_sha_card_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PitchEmerald,
+                            )
+                            CopyableDiagnosticRow(
+                                label = "Paquete",
+                                value = context.packageName,
+                                onCopy = { clipboard.setText(AnnotatedString(context.packageName)) },
+                            )
+                            CopyableDiagnosticRow(
+                                label = "SHA-1",
+                                value = appSha1,
+                                onCopy = { clipboard.setText(AnnotatedString(appSha1)) },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -896,6 +1060,39 @@ private fun YoutubeEcoSetupTab(
         checked = state.streamSettings.autoHideHud,
         onCheckedChange = onToggleAutoHideHud,
     )
+}
+
+@Composable
+private fun CopyableDiagnosticRow(
+    label: String,
+    value: String,
+    onCopy: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MutedSlate)
+            Text(
+                text = value,
+                fontFamily = TelemetryMonoFont,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.Filled.ContentCopy,
+                contentDescription = stringResource(R.string.action_copy),
+                tint = PitchEmerald,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
 }
 
 @Composable

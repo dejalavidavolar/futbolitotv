@@ -20,9 +20,9 @@ import com.example.model.MatchState
 import com.example.model.OverlayConfig
 
 /**
- * Renders the exact Champions League broadcast scoreboard (Top-Left, including the in-bar
- * Emblem + ¡GOOOL! goal celebration) and the transparent icon-only Top-Right channel watermark
- * onto an ARGB bitmap burned directly into the live YouTube RTMP stream.
+ * Renders the configurable-size Champions League scoreboard (Top-Left, with 2-color team stripes
+ * and in-bar Emblem + ¡GOOOL! goal celebration) and the configurable-size transparent icon-only
+ * Top-Right channel watermark onto an ARGB bitmap burned directly into the live YouTube RTMP stream.
  */
 class OverlayBitmapRenderer(
     private val context: Context,
@@ -31,7 +31,7 @@ class OverlayBitmapRenderer(
 ) {
     val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
-    private val scale = width / 1280f
+    private val baseScale = width / 1280f
 
     private val starballBitmap: Bitmap? = runCatching {
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_starball)
@@ -71,33 +71,33 @@ class OverlayBitmapRenderer(
     @Synchronized
     fun render(match: MatchState, overlay: OverlayConfig) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val margin = 34f * scale
+        val margin = 34f * baseScale
 
         if (overlay.showScoreboard) {
-            drawChampionsScoreboard(match, margin)
+            drawChampionsScoreboard(match, margin, baseScale * overlay.scoreboardScale.coerceIn(0.70f, 1.50f))
         }
         if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
-            drawTransparentWatermarkIcon(overlay.watermarkLogoUri, margin)
+            drawTransparentWatermarkIcon(overlay.watermarkLogoUri, margin, overlay.watermarkSizeDp)
         }
     }
 
-    private fun drawChampionsScoreboard(match: MatchState, margin: Float) {
+    private fun drawChampionsScoreboard(match: MatchState, margin: Float, s: Float) {
         val left = margin
         val top = margin
-        val h = 54f * scale
-        val starW = 54f * scale
-        val clockW = 114f * scale
-        val gap = 15f * scale
-        val stripeW = 10.5f * scale
-        val teamW = 120f * scale
-        val scoreW = 116f * scale
+        val h = 54f * s
+        val starW = 54f * s
+        val clockW = 114f * s
+        val gap = 15f * s
+        val stripeW = 10.5f * s
+        val teamW = 120f * s
+        val scoreW = 116f * s
 
         // 1. Cobalt Blue Starball Square
         fillPaint.shader = null
         fillPaint.color = colStarballBlue
         canvas.drawRect(left, top, left + starW, top + h, fillPaint)
         starballBitmap?.let { star ->
-            val pad = 7f * scale
+            val pad = 7f * s
             val dst = RectF(left + pad, top + pad, left + starW - pad, top + h - pad)
             canvas.drawBitmap(star, null, dst, bitmapPaint)
         }
@@ -107,7 +107,7 @@ class OverlayBitmapRenderer(
         fillPaint.color = Color.WHITE
         canvas.drawRect(clockX, top, clockX + clockW, top + h, fillPaint)
 
-        textRegular.textSize = 27f * scale
+        textRegular.textSize = 27f * s
         textRegular.color = Color.parseColor("#FF0A0A0A")
         textRegular.textAlign = Paint.Align.CENTER
         val clockBaseline = top + h / 2f - (textRegular.descent() + textRegular.ascent()) / 2f
@@ -122,28 +122,28 @@ class OverlayBitmapRenderer(
 
         val activeGoal = match.activeGoalBanner
         if (activeGoal != null) {
-            drawInBarGoal(activeGoal, barX, top, barW, h, stripeW, teamW)
+            drawInBarGoal(activeGoal, barX, top, barW, h, stripeW, teamW, s)
         } else {
-            // Left 2-tone stripe (Home)
-            drawTwoToneStripe(barX, top, stripeW, h, match.home.colorArgb.toInt())
+            // Left 2-color stripe (Home)
+            drawTwoToneStripe(barX, top, stripeW, h, match.home.colorArgb.toInt(), match.home.secondaryColorArgb.toInt())
 
             // Home chevron panel (>)
             val homePanelX = barX + stripeW
-            drawChevronTeamPanel(homePanelX, top, teamW, h, match.home.abbreviation, isLeft = true)
+            drawChevronTeamPanel(homePanelX, top, teamW, h, match.home.abbreviation, isLeft = true, s = s)
 
             // Center score zone (0 | 0)
             val scoreX = homePanelX + teamW
             val centerScoreX = scoreX + scoreW / 2f
-            textRegular.textSize = 30f * scale
+            textRegular.textSize = 30f * s
             textRegular.color = Color.WHITE
             textRegular.textAlign = Paint.Align.CENTER
             val scoreBaseline = top + h / 2f - (textRegular.descent() + textRegular.ascent()) / 2f
-            canvas.drawText(match.home.score.toString(), centerScoreX - 24f * scale, scoreBaseline, textRegular)
-            canvas.drawText(match.away.score.toString(), centerScoreX + 24f * scale, scoreBaseline, textRegular)
+            canvas.drawText(match.home.score.toString(), centerScoreX - 24f * s, scoreBaseline, textRegular)
+            canvas.drawText(match.away.score.toString(), centerScoreX + 24f * s, scoreBaseline, textRegular)
 
             // Glowing vertical blue divider
-            val divW = 2.4f * scale
-            val divH = 30f * scale
+            val divW = 2.4f * s
+            val divH = 30f * s
             val divTop = top + (h - divH) / 2f
             fillPaint.shader = LinearGradient(
                 centerScoreX, divTop, centerScoreX, divTop + divH,
@@ -156,10 +156,10 @@ class OverlayBitmapRenderer(
 
             // Away chevron panel (<)
             val awayPanelX = scoreX + scoreW
-            drawChevronTeamPanel(awayPanelX, top, teamW, h, match.away.abbreviation, isLeft = false)
+            drawChevronTeamPanel(awayPanelX, top, teamW, h, match.away.abbreviation, isLeft = false, s = s)
 
-            // Right 2-tone stripe (Away)
-            drawTwoToneStripe(awayPanelX + teamW, top, stripeW, h, match.away.colorArgb.toInt())
+            // Right 2-color stripe (Away)
+            drawTwoToneStripe(awayPanelX + teamW, top, stripeW, h, match.away.colorArgb.toInt(), match.away.secondaryColorArgb.toInt())
         }
     }
 
@@ -171,12 +171,11 @@ class OverlayBitmapRenderer(
         h: Float,
         stripeW: Float,
         teamW: Float,
+        s: Float,
     ) {
-        // Left: Scoring team's 2-tone stripe + chevron abbreviation panel
-        drawTwoToneStripe(barX, top, stripeW, h, banner.accentColorArgb.toInt())
-        drawChevronTeamPanel(barX + stripeW, top, teamW, h, banner.teamAbbr, isLeft = true)
+        drawTwoToneStripe(barX, top, stripeW, h, banner.accentColorArgb.toInt(), banner.secondaryColorArgb.toInt())
+        drawChevronTeamPanel(barX + stripeW, top, teamW, h, banner.teamAbbr, isLeft = true, s = s)
 
-        // Right: Navy -> Royal Blue gradient + Team Emblem + ¡GOOOL!
         val rightX = barX + stripeW + teamW
         val rightW = barW - stripeW - teamW
         fillPaint.shader = LinearGradient(
@@ -188,8 +187,8 @@ class OverlayBitmapRenderer(
         canvas.drawRect(rightX, top, rightX + rightW, top + h, fillPaint)
         fillPaint.shader = null
 
-        val emblemSize = 42f * scale
-        val emblemLeft = rightX + 10f * scale
+        val emblemSize = 42f * s
+        val emblemLeft = rightX + 10f * s
         val emblemTop = top + (h - emblemSize) / 2f
         val emblemBitmap = loadCachedLocalBitmap(banner.teamLogoUri)
         if (emblemBitmap != null) {
@@ -197,28 +196,26 @@ class OverlayBitmapRenderer(
         } else {
             fillPaint.color = banner.accentColorArgb.toInt()
             canvas.drawRoundRect(
-                RectF(emblemLeft + 2f * scale, emblemTop + 2f * scale, emblemLeft + emblemSize - 2f * scale, emblemTop + emblemSize - 2f * scale),
-                8f * scale,
-                8f * scale,
+                RectF(emblemLeft + 2f * s, emblemTop + 2f * s, emblemLeft + emblemSize - 2f * s, emblemTop + emblemSize - 2f * s),
+                8f * s,
+                8f * s,
                 fillPaint,
             )
-            textBold.textSize = 14f * scale
+            textBold.textSize = 14f * s
             textBold.color = Color.WHITE
             textBold.textAlign = Paint.Align.CENTER
             val sb = emblemTop + emblemSize / 2f - (textBold.descent() + textBold.ascent()) / 2f
             canvas.drawText(banner.teamAbbr.take(3).uppercase(), emblemLeft + emblemSize / 2f, sb, textBold)
         }
 
-        // ¡GOOOL! label centered in remaining width
-        textBold.textSize = 28f * scale
+        textBold.textSize = 28f * s
         textBold.color = Color.WHITE
         textBold.textAlign = Paint.Align.CENTER
         val textCenterX = emblemLeft + emblemSize + (rightX + rightW - (emblemLeft + emblemSize)) / 2f
         val goalBaseline = top + h / 2f - (textBold.descent() + textBold.ascent()) / 2f
         canvas.drawText("¡GOOOL!", textCenterX, goalBaseline, textBold)
 
-        // Glowing magenta -> violet -> blue -> cyan bottom line across entire match bar
-        val glowH = 3.2f * scale
+        val glowH = 3.2f * s
         fillPaint.shader = LinearGradient(
             barX, top + h - glowH, barX + barW, top + h - glowH,
             intArrayOf(colWipeMagenta, colWipeViolet, colWipeBlue, colWipeCyan),
@@ -229,11 +226,11 @@ class OverlayBitmapRenderer(
         fillPaint.shader = null
     }
 
-    private fun drawTwoToneStripe(x: Float, y: Float, w: Float, h: Float, primaryColor: Int) {
+    private fun drawTwoToneStripe(x: Float, y: Float, w: Float, h: Float, topColor: Int, bottomColor: Int) {
         fillPaint.shader = null
-        fillPaint.color = primaryColor
+        fillPaint.color = topColor
         canvas.drawRect(x, y, x + w, y + h / 2f, fillPaint)
-        fillPaint.color = Color.WHITE
+        fillPaint.color = bottomColor
         canvas.drawRect(x, y + h / 2f, x + w, y + h, fillPaint)
     }
 
@@ -244,6 +241,7 @@ class OverlayBitmapRenderer(
         h: Float,
         abbr: String,
         isLeft: Boolean,
+        s: Float,
     ) {
         val tipDepth = h * 0.32f
         val fillPath = Path().apply {
@@ -293,14 +291,14 @@ class OverlayBitmapRenderer(
             }
         }
         strokePaint.color = Color.argb(115, 30, 94, 255)
-        strokePaint.strokeWidth = 4.5f * scale
+        strokePaint.strokeWidth = 4.5f * s
         canvas.drawPath(chevronPath, strokePaint)
 
         strokePaint.color = colChevronGlow
-        strokePaint.strokeWidth = 2.0f * scale
+        strokePaint.strokeWidth = 2.0f * s
         canvas.drawPath(chevronPath, strokePaint)
 
-        textRegular.textSize = 25f * scale
+        textRegular.textSize = 25f * s
         textRegular.color = Color.WHITE
         textRegular.textAlign = Paint.Align.CENTER
         val textCenterX = if (isLeft) x + (w - tipDepth * 0.55f) / 2f else x + tipDepth * 0.55f + (w - tipDepth * 0.55f) / 2f
@@ -308,9 +306,9 @@ class OverlayBitmapRenderer(
         canvas.drawText(abbr.take(3).uppercase(), textCenterX, baseline, textRegular)
     }
 
-    private fun drawTransparentWatermarkIcon(logoUri: String, margin: Float) {
+    private fun drawTransparentWatermarkIcon(logoUri: String, margin: Float, watermarkSizeDp: Float) {
         val logoBitmap = loadCachedLocalBitmap(logoUri) ?: return
-        val maxSize = 68f * scale
+        val maxSize = (watermarkSizeDp.coerceIn(24f, 96f) / 46f) * 68f * baseScale
         val right = width - margin
         val top = margin
         drawBitmapFit(logoBitmap, RectF(right - maxSize, top, right, top + maxSize))

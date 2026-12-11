@@ -51,12 +51,14 @@ data class GoalBanner(
     val teamLogoUri: String?,
     val scoreLine: String,
     val accentColorArgb: Long,
+    val secondaryColorArgb: Long = 0xFFF8FAFCL,
 )
 
 data class TeamInfo(
     val name: String,
     val abbreviation: String,
     val colorArgb: Long,
+    val secondaryColorArgb: Long = 0xFFF8FAFCL,
     val logoUri: String? = null,
     val score: Int = 0,
 )
@@ -65,12 +67,14 @@ data class MatchState(
     val home: TeamInfo = TeamInfo(
         name = "Mi Equipo",
         abbreviation = "LOC",
-        colorArgb = 0xFFE50914L,
+        colorArgb = 0xFF00E676L,
+        secondaryColorArgb = 0xFFF8FAFCL,
     ),
     val away: TeamInfo = TeamInfo(
         name = "Rival",
         abbreviation = "VIS",
         colorArgb = 0xFF2563EBL,
+        secondaryColorArgb = 0xFFF8FAFCL,
     ),
     val elapsedSeconds: Int = 0,
     val clockRunning: Boolean = false,
@@ -85,8 +89,10 @@ data class MatchState(
 
 data class OverlayConfig(
     val showScoreboard: Boolean = true,
+    val scoreboardScale: Float = 1.0f,
     val showWatermark: Boolean = true,
     val watermarkLogoUri: String? = null,
+    val watermarkSizeDp: Float = 46f,
 )
 
 data class YouTubeAccountState(
@@ -97,6 +103,7 @@ data class YouTubeAccountState(
     val isConnectingAccount: Boolean = false,
     val activeBroadcastId: String? = null,
     val statusNote: String? = null,
+    val needsSignatureSetup: Boolean = false,
 ) {
     val isConnected: Boolean
         get() = !accountEmail.isNullOrBlank() && !accessToken.isNullOrBlank()

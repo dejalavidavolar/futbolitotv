@@ -16,6 +16,7 @@
     <string name="action_grant_camera">Activar cámara y audio</string>
     <string name="action_configure_youtube">Configurar YouTube</string>
     <string name="action_paste">Pegar</string>
+    <string name="action_copy">Copiar</string>
     <string name="action_reset_match">Reiniciar partido</string>
     <string name="action_remove_logo">Quitar</string>
 
@@ -29,7 +30,7 @@
     <!-- Setup tabs (4 clean tabs) -->
     <string name="tab_match">Partido</string>
     <string name="tab_graphics">Gráficos</string>
-    <string name="tab_youtube">YouTube &amp; Eco</string>
+    <string name="tab_youtube">YouTube</string>
     <string name="tab_my_team">Mi equipo</string>
 
     <!-- Team / Match settings -->
@@ -40,11 +41,15 @@
     <string name="label_away_team">Rival</string>
     <string name="label_team_name">Nombre</string>
     <string name="label_team_abbr">Sigla (3 letras)</string>
+    <string name="label_color_primary">Color 1 (Superior)</string>
+    <string name="label_color_secondary">Color 2 (Inferior)</string>
 
     <!-- Graphics settings -->
     <string name="label_show_scoreboard">Mostrar marcador en vivo</string>
+    <string name="label_scoreboard_size">Tamaño del marcador</string>
     <string name="section_overlays">Marca de canal</string>
     <string name="label_watermark">Mostrar ícono de canal</string>
+    <string name="label_watermark_size">Tamaño del ícono</string>
     <string name="action_pick_watermark_icon">Elegir ícono</string>
     <string name="action_change_watermark_icon">Cambiar ícono</string>
 
@@ -53,6 +58,7 @@
     <string name="action_connect_youtube_account">Elegir cuenta de Google del dispositivo</string>
     <string name="action_change_youtube_account">Cambiar cuenta</string>
     <string name="action_disconnect_youtube">Desconectar</string>
+    <string name="oauth_sha_card_title">Datos para autorizar en Google Cloud Console</string>
     <string name="label_broadcast_title">Título de la transmisión</string>
     <string name="label_broadcast_privacy">Privacidad en YouTube</string>
     <string name="privacy_public">Público</string>
