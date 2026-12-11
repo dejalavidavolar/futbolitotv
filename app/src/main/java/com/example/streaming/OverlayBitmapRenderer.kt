@@ -16,13 +16,16 @@ import android.graphics.Typeface
 import com.example.R
 import com.example.data.LocalMediaStorage
 import com.example.model.GoalBanner
+import com.example.model.MatchIntroBanner
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
+import com.example.model.TeamInfo
 
 /**
  * Renders the configurable-size Champions League scoreboard (Top-Left, with 2-color team stripes
- * and in-bar Emblem + ¡GOOOL! goal celebration) and the configurable-size transparent icon-only
- * Top-Right channel watermark onto an ARGB bitmap burned directly into the live YouTube RTMP stream.
+ * and in-bar Emblem + ¡GOOOL! goal celebration), the configurable-size transparent icon-only
+ * Top-Right channel watermark, and the 5-second centered Champions League Match Intro Card
+ * onto an ARGB bitmap burned directly into the live YouTube RTMP stream.
  */
 class OverlayBitmapRenderer(
     private val context: Context,
@@ -35,6 +38,14 @@ class OverlayBitmapRenderer(
 
     private val starballBitmap: Bitmap? = runCatching {
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_starball)
+    }.getOrNull()
+
+    private val introBgBitmap: Bitmap? = runCatching {
+        BitmapFactory.decodeResource(context.resources, R.drawable.img_ucl_match_intro_bg)
+    }.getOrNull()
+
+    private val uclFullLogoBitmap: Bitmap? = runCatching {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_full_logo)
     }.getOrNull()
 
     private val bitmapCache = mutableMapOf<String, Bitmap?>()
@@ -78,6 +89,102 @@ class OverlayBitmapRenderer(
         }
         if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
             drawTransparentWatermarkIcon(overlay.watermarkLogoUri, margin, overlay.watermarkSizeDp)
+        }
+        match.activeMatchIntro?.let { intro ->
+            drawChampionsMatchIntroCard(intro, match.home, match.away)
+        }
+    }
+
+    private fun drawChampionsMatchIntroCard(
+        intro: MatchIntroBanner,
+        home: TeamInfo,
+        away: TeamInfo,
+    ) {
+        val cardH = height * 0.78f
+        val cardW = minOf(width * 0.68f, cardH * 1.48f)
+        val left = (width - cardW) / 2f
+        val top = (height - cardH) / 2f
+        val cardRect = RectF(left, top, left + cardW, top + cardH)
+
+        // 1. Royal Cobalt Faceted Starball Backdrop
+        introBgBitmap?.let { bg ->
+            canvas.drawBitmap(bg, Rect(0, 0, bg.width, bg.height), cardRect, bitmapPaint)
+        } ?: run {
+            fillPaint.shader = null
+            fillPaint.color = colStarballBlue
+            canvas.drawRect(cardRect, fillPaint)
+        }
+
+        // 2. Top-Center UEFA Champions League Stacked Logo
+        uclFullLogoBitmap?.let { logo ->
+            val logoH = cardH * 0.275f
+            val logoW = logoH * (logo.width.toFloat() / logo.height.toFloat().coerceAtLeast(1f))
+            val logoLeft = left + (cardW - logoW) / 2f
+            val logoTop = top + cardH * 0.085f
+            canvas.drawBitmap(
+                logo,
+                Rect(0, 0, logo.width, logo.height),
+                RectF(logoLeft, logoTop, logoLeft + logoW, logoTop + logoH),
+                bitmapPaint,
+            )
+        }
+
+        // 3. Side-by-Side Home & Away Large Crests + Team Names
+        val crestSize = cardH * 0.365f
+        val crestTop = top + cardH * 0.21f
+        val homeCenterX = left + cardW * 0.285f
+        val awayCenterX = left + cardW * 0.715f
+
+        drawIntroTeamCrest(home, homeCenterX, crestTop + crestSize / 2f, crestSize)
+        drawIntroTeamCrest(away, awayCenterX, crestTop + crestSize / 2f, crestSize)
+
+        val nameY = crestTop + crestSize + cardH * 0.095f
+        textRegular.color = Color.WHITE
+        textRegular.textSize = cardH * 0.056f
+        textRegular.textAlign = Paint.Align.CENTER
+        canvas.drawText(home.name.take(24), homeCenterX, nameY, textRegular)
+        canvas.drawText(away.name.take(24), awayCenterX, nameY, textRegular)
+
+        // 4. Bottom-Center Stadium Name
+        if (intro.stadiumName.isNotBlank()) {
+            val stadiumY = top + cardH * 0.875f
+            textRegular.textSize = cardH * 0.050f
+            canvas.drawText(intro.stadiumName.take(36), left + cardW / 2f, stadiumY, textRegular)
+        }
+    }
+
+    private fun drawIntroTeamCrest(
+        team: TeamInfo,
+        cx: Float,
+        cy: Float,
+        size: Float,
+    ) {
+        val bmp = loadCachedLocalBitmap(team.logoUri)
+        if (bmp != null) {
+            drawBitmapFit(bmp, RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f))
+        } else {
+            val r = size * 0.46f
+            fillPaint.shader = LinearGradient(
+                cx, cy - r, cx, cy + r,
+                intArrayOf(team.colorArgb.toInt(), team.secondaryColorArgb.toInt()),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawCircle(cx, cy, r, fillPaint)
+            fillPaint.shader = null
+
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = size * 0.03f
+            canvas.drawCircle(cx, cy, r, strokePaint)
+
+            fillPaint.color = colDeepNavy
+            canvas.drawCircle(cx, cy, r * 0.72f, fillPaint)
+
+            textBold.color = Color.WHITE
+            textBold.textSize = size * 0.24f
+            textBold.textAlign = Paint.Align.CENTER
+            val baseY = cy - (textBold.descent() + textBold.ascent()) / 2f
+            canvas.drawText(team.abbreviation.take(3).uppercase(), cx, baseY, textBold)
         }
     }
 
@@ -124,14 +231,11 @@ class OverlayBitmapRenderer(
         if (activeGoal != null) {
             drawInBarGoal(activeGoal, barX, top, barW, h, stripeW, teamW, s)
         } else {
-            // Left 2-color stripe (Home)
             drawTwoToneStripe(barX, top, stripeW, h, match.home.colorArgb.toInt(), match.home.secondaryColorArgb.toInt())
 
-            // Home chevron panel (>)
             val homePanelX = barX + stripeW
             drawChevronTeamPanel(homePanelX, top, teamW, h, match.home.abbreviation, isLeft = true, s = s)
 
-            // Center score zone (0 | 0)
             val scoreX = homePanelX + teamW
             val centerScoreX = scoreX + scoreW / 2f
             textRegular.textSize = 30f * s
@@ -141,7 +245,6 @@ class OverlayBitmapRenderer(
             canvas.drawText(match.home.score.toString(), centerScoreX - 24f * s, scoreBaseline, textRegular)
             canvas.drawText(match.away.score.toString(), centerScoreX + 24f * s, scoreBaseline, textRegular)
 
-            // Glowing vertical blue divider
             val divW = 2.4f * s
             val divH = 30f * s
             val divTop = top + (h - divH) / 2f
@@ -154,11 +257,9 @@ class OverlayBitmapRenderer(
             canvas.drawRect(centerScoreX - divW / 2f, divTop, centerScoreX + divW / 2f, divTop + divH, fillPaint)
             fillPaint.shader = null
 
-            // Away chevron panel (<)
             val awayPanelX = scoreX + scoreW
             drawChevronTeamPanel(awayPanelX, top, teamW, h, match.away.abbreviation, isLeft = false, s = s)
 
-            // Right 2-color stripe (Away)
             drawTwoToneStripe(awayPanelX + teamW, top, stripeW, h, match.away.colorArgb.toInt(), match.away.secondaryColorArgb.toInt())
         }
     }
@@ -346,6 +447,8 @@ class OverlayBitmapRenderer(
             bitmap.recycle()
         }
         starballBitmap?.takeIf { !it.isRecycled }?.recycle()
+        introBgBitmap?.takeIf { !it.isRecycled }?.recycle()
+        uclFullLogoBitmap?.takeIf { !it.isRecycled }?.recycle()
         bitmapCache.values.forEach { bmp ->
             bmp?.takeIf { !it.isRecycled }?.recycle()
         }

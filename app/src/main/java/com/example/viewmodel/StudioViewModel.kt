@@ -7,9 +7,12 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.GoalAudioPlayer
 import com.example.data.LocalMediaStorage
 import com.example.data.StudioPreferencesRepository
+import com.example.model.GoalAudioClip
 import com.example.model.GoalBanner
+import com.example.model.MatchIntroBanner
 import com.example.model.OverlayConfig
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
@@ -36,6 +39,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val appContext: Context = application.applicationContext
     private val repository = StudioPreferencesRepository(appContext)
     private val youtubeApi = YouTubeLiveApiClient()
+    private val goalAudioPlayer = GoalAudioPlayer(appContext)
     val broadcastEngine = LiveBroadcastEngine(appContext)
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -44,7 +48,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var matchClockJob: Job? = null
     private var hudAutoHideJob: Job? = null
     private var bannerDismissJob: Job? = null
+    private var matchIntroDismissJob: Job? = null
     private var bannerIdCounter = 0L
+    private var introIdCounter = 0L
 
     init {
         broadcastEngine.setMicMuted(false)
@@ -56,6 +62,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     match = current.match.copy(
                         home = saved.matchDefaults.home,
                         away = saved.matchDefaults.away,
+                        stadiumName = saved.matchDefaults.stadiumName,
                     ),
                     overlay = saved.overlay,
                     streamSettings = saved.streamSettings,
@@ -73,6 +80,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (!silentToken.isNullOrBlank()) {
                     onYouTubeAuthorized(savedEmail, silentToken)
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            goalAudioPlayer.playingClipId.collect { playingId ->
+                _uiState.update { it.copy(playingPreviewAudioId = playingId) }
             }
         }
 
@@ -150,6 +163,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeSetupSheet() {
+        goalAudioPlayer.stop()
         _uiState.update { it.copy(setupSheetTab = null) }
         scheduleHudAutoHideIfLive()
     }
@@ -345,7 +359,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Match Controls (Exact GIF-paced Silhouette Goal Animations on +1) ---
+    // --- Match Controls (Broadcast Goal Animations + Random Goal Audio + 5s Kickoff Intro) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
@@ -362,7 +376,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.copy(match = updatedMatch)
         }
         if (scoreIncreased) {
-            val match = _uiState.value.match
+            val currentState = _uiState.value
+            val match = currentState.match
             val scorer = if (isHome) match.home else match.away
             triggerGoalBanner(
                 isHome = isHome,
@@ -372,8 +387,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 scoreLine = "${match.home.abbreviation} ${match.home.score} - ${match.away.score} ${match.away.abbreviation}",
                 accentColorArgb = scorer.colorArgb,
                 secondaryColorArgb = scorer.secondaryColorArgb,
-                durationMs = if (isHome) 3_680L else 3_240L,
+                durationMs = if (isHome) 4_220L else 3_420L,
             )
+            // Play a random configured goal audio clip for either team
+            val overlay = currentState.overlay
+            if (overlay.goalAudioEnabled && overlay.goalAudioClips.isNotEmpty()) {
+                goalAudioPlayer.playRandom(overlay.goalAudioClips)
+            }
         } else {
             pushOverlayToEncoder()
         }
@@ -422,8 +442,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(match = it.match.copy(clockRunning = nowRunning)) }
         if (nowRunning) {
             startMatchClockLoop()
+            triggerMatchIntroBanner(durationMs = 5_000L)
         } else {
             matchClockJob?.cancel()
+            pushOverlayToEncoder()
+        }
+    }
+
+    private fun triggerMatchIntroBanner(durationMs: Long) {
+        val intro = MatchIntroBanner(
+            id = ++introIdCounter,
+            stadiumName = _uiState.value.match.stadiumName,
+        )
+        _uiState.update { it.copy(match = it.match.copy(activeMatchIntro = intro)) }
+        pushOverlayToEncoder()
+
+        matchIntroDismissJob?.cancel()
+        matchIntroDismissJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { state ->
+                if (state.match.activeMatchIntro?.id == intro.id) {
+                    state.copy(match = state.match.copy(activeMatchIntro = null))
+                } else {
+                    state
+                }
+            }
             pushOverlayToEncoder()
         }
     }
@@ -444,6 +487,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun resetMatch() {
         matchClockJob?.cancel()
         bannerDismissJob?.cancel()
+        matchIntroDismissJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 match = state.match.copy(
@@ -452,13 +496,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     elapsedSeconds = 0,
                     clockRunning = false,
                     activeGoalBanner = null,
+                    activeMatchIntro = null,
                 ),
             )
         }
         pushOverlayToEncoder()
     }
 
-    // --- Team, Persistent Media & Overlay Updates ---
+    // --- Team, Stadium, Persistent Media & Goal Audio Clips ---
+
+    fun updateStadiumName(stadiumName: String) {
+        _uiState.update { state ->
+            state.copy(match = state.match.copy(stadiumName = stadiumName))
+        }
+        viewModelScope.launch {
+            repository.saveMatchConfig(_uiState.value.match)
+        }
+        pushOverlayToEncoder()
+    }
 
     fun updateTeam(
         isHome: Boolean,
@@ -526,6 +581,53 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
+    fun addGoalAudioClips(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val addedClips = uris.mapNotNull { uri ->
+                LocalMediaStorage.persistPickedAudio(appContext, uri)
+            }
+            if (addedClips.isEmpty()) return@launch
+            _uiState.update { state ->
+                val updatedList = state.overlay.goalAudioClips + addedClips
+                state.copy(
+                    overlay = state.overlay.copy(
+                        goalAudioClips = updatedList,
+                        goalAudioEnabled = true,
+                    ),
+                )
+            }
+            repository.saveOverlayConfig(_uiState.value.overlay)
+        }
+    }
+
+    fun removeGoalAudioClip(clipId: String) {
+        val target = _uiState.value.overlay.goalAudioClips.firstOrNull { it.id == clipId } ?: return
+        if (_uiState.value.playingPreviewAudioId == clipId) {
+            goalAudioPlayer.stop()
+        }
+        _uiState.update { state ->
+            state.copy(
+                overlay = state.overlay.copy(
+                    goalAudioClips = state.overlay.goalAudioClips.filterNot { it.id == clipId },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            LocalMediaStorage.deleteLocalFile(target.fileUri)
+            repository.saveOverlayConfig(_uiState.value.overlay)
+        }
+    }
+
+    fun toggleGoalAudioEnabled(enabled: Boolean) {
+        if (!enabled) goalAudioPlayer.stop()
+        updateOverlay { it.copy(goalAudioEnabled = enabled) }
+    }
+
+    fun togglePreviewGoalAudio(clip: GoalAudioClip) {
+        goalAudioPlayer.togglePreview(clip)
+    }
+
     fun updateOverlay(transform: (OverlayConfig) -> OverlayConfig) {
         _uiState.update { state -> state.copy(overlay = transform(state.overlay)) }
         viewModelScope.launch { repository.saveOverlayConfig(_uiState.value.overlay) }
@@ -566,6 +668,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         matchClockJob?.cancel()
         hudAutoHideJob?.cancel()
         bannerDismissJob?.cancel()
+        matchIntroDismissJob?.cancel()
+        goalAudioPlayer.release()
         broadcastEngine.release()
     }
 }

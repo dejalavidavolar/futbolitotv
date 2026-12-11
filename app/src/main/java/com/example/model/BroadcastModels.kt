@@ -43,6 +43,12 @@ enum class YouTubePrivacy(val apiValue: String) {
     PRIVATE("private"),
 }
 
+data class GoalAudioClip(
+    val id: String,
+    val displayName: String,
+    val fileUri: String,
+)
+
 data class GoalBanner(
     val id: Long,
     val isHome: Boolean,
@@ -52,6 +58,11 @@ data class GoalBanner(
     val scoreLine: String,
     val accentColorArgb: Long,
     val secondaryColorArgb: Long = 0xFFF8FAFCL,
+)
+
+data class MatchIntroBanner(
+    val id: Long,
+    val stadiumName: String,
 )
 
 data class TeamInfo(
@@ -76,9 +87,11 @@ data class MatchState(
         colorArgb = 0xFF2563EBL,
         secondaryColorArgb = 0xFFF8FAFCL,
     ),
+    val stadiumName: String = "Estadio Sueños",
     val elapsedSeconds: Int = 0,
     val clockRunning: Boolean = false,
     val activeGoalBanner: GoalBanner? = null,
+    val activeMatchIntro: MatchIntroBanner? = null,
 ) {
     fun formattedClock(): String {
         val minutes = elapsedSeconds / 60
@@ -93,6 +106,8 @@ data class OverlayConfig(
     val showWatermark: Boolean = true,
     val watermarkLogoUri: String? = null,
     val watermarkSizeDp: Float = 46f,
+    val goalAudioEnabled: Boolean = true,
+    val goalAudioClips: List<GoalAudioClip> = emptyList(),
 )
 
 data class YouTubeAccountState(
@@ -163,4 +178,5 @@ data class StudioUiState(
     val ecoScreenActive: Boolean = false,
     val zoomRatio: Float = 1.0f,
     val setupSheetTab: SetupTab? = null,
+    val playingPreviewAudioId: String? = null,
 )

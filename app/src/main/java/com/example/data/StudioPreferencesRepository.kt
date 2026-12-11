@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.GoalAudioClip
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
 import com.example.model.StreamSettings
@@ -17,6 +18,8 @@ import com.example.model.VideoProfile
 import com.example.model.YouTubePrivacy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.studioDataStore: DataStore<Preferences> by preferencesDataStore(name = "suenos_tv_studio")
 
@@ -41,12 +44,15 @@ class StudioPreferencesRepository(private val context: Context) {
         val AWAY_COLOR = longPreferencesKey("away_color")
         val AWAY_SECONDARY_COLOR = longPreferencesKey("away_secondary_color")
         val AWAY_LOGO = stringPreferencesKey("away_logo")
+        val STADIUM_NAME = stringPreferencesKey("stadium_name")
 
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
         val SCOREBOARD_SCALE = floatPreferencesKey("scoreboard_scale")
         val SHOW_WATERMARK = booleanPreferencesKey("show_watermark")
         val WATERMARK_LOGO = stringPreferencesKey("watermark_logo")
         val WATERMARK_SIZE_DP = floatPreferencesKey("watermark_size_dp")
+        val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
+        val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
 
         val RTMP_URL = stringPreferencesKey("rtmp_url")
         val STREAM_KEY = stringPreferencesKey("stream_key")
@@ -62,6 +68,7 @@ class StudioPreferencesRepository(private val context: Context) {
         val homeLogo = sanitizePersistedMediaUri(prefs[Keys.HOME_LOGO])
         val awayLogo = sanitizePersistedMediaUri(prefs[Keys.AWAY_LOGO])
         val watermarkLogo = sanitizePersistedMediaUri(prefs[Keys.WATERMARK_LOGO])
+        val audioClips = deserializeGoalAudioClips(prefs[Keys.GOAL_AUDIO_CLIPS_JSON])
 
         val home = TeamInfo(
             name = prefs[Keys.HOME_NAME] ?: "Mi Equipo",
@@ -87,13 +94,19 @@ class StudioPreferencesRepository(private val context: Context) {
         } ?: YouTubePrivacy.PUBLIC
 
         PersistedStudioConfig(
-            matchDefaults = MatchState(home = home, away = away),
+            matchDefaults = MatchState(
+                home = home,
+                away = away,
+                stadiumName = prefs[Keys.STADIUM_NAME] ?: "Estadio Sueños",
+            ),
             overlay = OverlayConfig(
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
                 scoreboardScale = (prefs[Keys.SCOREBOARD_SCALE] ?: 1.0f).coerceIn(0.70f, 1.50f),
                 showWatermark = prefs[Keys.SHOW_WATERMARK] ?: true,
                 watermarkLogoUri = watermarkLogo,
                 watermarkSizeDp = (prefs[Keys.WATERMARK_SIZE_DP] ?: 46f).coerceIn(24f, 96f),
+                goalAudioEnabled = prefs[Keys.GOAL_AUDIO_ENABLED] ?: true,
+                goalAudioClips = audioClips,
             ),
             streamSettings = StreamSettings(
                 rtmpUrl = prefs[Keys.RTMP_URL] ?: StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
@@ -114,6 +127,35 @@ class StudioPreferencesRepository(private val context: Context) {
         return if (LocalMediaStorage.resolveExistingFile(value) != null) value else null
     }
 
+    private fun serializeGoalAudioClips(clips: List<GoalAudioClip>): String {
+        val arr = JSONArray()
+        clips.forEach { clip ->
+            val obj = JSONObject().apply {
+                put("id", clip.id)
+                put("name", clip.displayName)
+                put("uri", clip.fileUri)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeGoalAudioClips(raw: String?): List<GoalAudioClip> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<GoalAudioClip>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val name = obj.optString("name").ifBlank { "Audio gol" }
+                val uri = sanitizePersistedMediaUri(obj.optString("uri")) ?: continue
+                out.add(GoalAudioClip(id = id, displayName = name, fileUri = uri))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun saveMatchConfig(match: MatchState) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.HOME_NAME] = match.home.name
@@ -126,6 +168,7 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.AWAY_COLOR] = match.away.colorArgb
             prefs[Keys.AWAY_SECONDARY_COLOR] = match.away.secondaryColorArgb
             prefs[Keys.AWAY_LOGO] = match.away.logoUri.orEmpty()
+            prefs[Keys.STADIUM_NAME] = match.stadiumName
         }
     }
 
@@ -136,6 +179,8 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_WATERMARK] = overlay.showWatermark
             prefs[Keys.WATERMARK_LOGO] = overlay.watermarkLogoUri.orEmpty()
             prefs[Keys.WATERMARK_SIZE_DP] = overlay.watermarkSizeDp
+            prefs[Keys.GOAL_AUDIO_ENABLED] = overlay.goalAudioEnabled
+            prefs[Keys.GOAL_AUDIO_CLIPS_JSON] = serializeGoalAudioClips(overlay.goalAudioClips)
         }
     }
 

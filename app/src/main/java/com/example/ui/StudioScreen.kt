@@ -433,6 +433,7 @@ fun StudioScreen(
                 viewModel.updateTeam(isHome, name, abbr, color, secondaryColor, clearLogo)
             },
             onPickTeamLogo = { isHome, uri -> viewModel.persistPickedTeamLogo(isHome, uri) },
+            onUpdateStadiumName = { stadium -> viewModel.updateStadiumName(stadium) },
             onResetMatch = { viewModel.resetMatch() },
             onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
             onUpdateScoreboardScale = { scale -> viewModel.updateScoreboardScale(scale) },
@@ -440,6 +441,10 @@ fun StudioScreen(
             onUpdateWatermarkSize = { sizeDp -> viewModel.updateWatermarkSize(sizeDp) },
             onPickWatermarkLogo = { uri -> viewModel.persistPickedWatermarkLogo(uri) },
             onClearWatermarkLogo = { viewModel.clearWatermarkLogo() },
+            onToggleGoalAudioEnabled = { enabled -> viewModel.toggleGoalAudioEnabled(enabled) },
+            onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
+            onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },
+            onRemoveGoalAudioClip = { clipId -> viewModel.removeGoalAudioClip(clipId) },
             onChooseYouTubeAccount = { launchNativeGoogleAccountPicker() },
             onDisconnectYouTubeAccount = { viewModel.disconnectYouTubeAccount() },
             onUpdateBroadcastTitle = { title -> viewModel.updateStreamSettings { it.copy(broadcastTitle = title) } },

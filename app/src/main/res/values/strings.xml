@@ -43,6 +43,8 @@
     <string name="label_team_abbr">Sigla (3 letras)</string>
     <string name="label_color_primary">Color 1 (Superior)</string>
     <string name="label_color_secondary">Color 2 (Inferior)</string>
+    <string name="label_stadium_name">Estadio / Cancha (cartel de inicio)</string>
+    <string name="placeholder_stadium_name">Ej: Estadio Sueños</string>
 
     <!-- Graphics settings -->
     <string name="label_show_scoreboard">Mostrar marcador en vivo</string>
@@ -52,6 +54,16 @@
     <string name="label_watermark_size">Tamaño del ícono</string>
     <string name="action_pick_watermark_icon">Elegir ícono</string>
     <string name="action_change_watermark_icon">Cambiar ícono</string>
+
+    <!-- Goal audio settings -->
+    <string name="section_goal_audios">Audios de gol</string>
+    <string name="label_goal_audio_enabled">Sonido aleatorio al anotar un gol</string>
+    <string name="subtitle_goal_audios">Se reproducirá uno al azar cada vez que cualquiera de los equipos sume un gol.</string>
+    <string name="action_add_goal_audios">Agregar audios</string>
+    <string name="empty_goal_audios">Aún no hay audios agregados. Puedes subir varios MP3, WAV o M4A.</string>
+    <string name="action_play_audio">Probar audio</string>
+    <string name="action_stop_audio">Detener audio</string>
+    <string name="action_delete_audio">Eliminar audio</string>
 
     <!-- YouTube & Video Profile settings -->
     <string name="section_youtube_native">Cuenta de YouTube</string>

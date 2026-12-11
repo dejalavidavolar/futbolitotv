@@ -27,16 +27,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -82,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.GoalAudioClip
 import com.example.model.SetupTab
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
@@ -130,6 +136,7 @@ fun SetupModalSheet(
         clearLogo: Boolean,
     ) -> Unit,
     onPickTeamLogo: (isHome: Boolean, sourceUri: Uri) -> Unit,
+    onUpdateStadiumName: (String) -> Unit,
     onResetMatch: () -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
     onUpdateScoreboardScale: (Float) -> Unit,
@@ -137,6 +144,10 @@ fun SetupModalSheet(
     onUpdateWatermarkSize: (Float) -> Unit,
     onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
     onClearWatermarkLogo: () -> Unit,
+    onToggleGoalAudioEnabled: (Boolean) -> Unit,
+    onAddGoalAudioClips: (List<Uri>) -> Unit,
+    onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
+    onRemoveGoalAudioClip: (String) -> Unit,
     onChooseYouTubeAccount: () -> Unit,
     onDisconnectYouTubeAccount: () -> Unit,
     onUpdateBroadcastTitle: (String) -> Unit,
@@ -162,6 +173,14 @@ fun SetupModalSheet(
             }
         }
         pickTarget = null
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            onAddGoalAudioClips(uris)
+        }
     }
 
     fun launchPhotoPicker(target: ImagePickTarget) {
@@ -266,6 +285,7 @@ fun SetupModalSheet(
                             onUpdateTeam(false, name, abbr, color, secColor, clear)
                         },
                         onPickRivalLogo = { launchPhotoPicker(ImagePickTarget.AWAY_LOGO) },
+                        onUpdateStadiumName = onUpdateStadiumName,
                         onResetMatch = onResetMatch,
                     )
                     SetupTab.GRAPHICS -> GraphicsSetupTab(
@@ -276,6 +296,10 @@ fun SetupModalSheet(
                         onUpdateWatermarkSize = onUpdateWatermarkSize,
                         onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
                         onClearWatermarkLogo = onClearWatermarkLogo,
+                        onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
+                        onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                        onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
+                        onRemoveGoalAudioClip = onRemoveGoalAudioClip,
                     )
                     SetupTab.YOUTUBE_ECO -> YoutubeSetupTab(
                         state = state,
@@ -341,6 +365,7 @@ private fun RivalMatchTab(
     state: StudioUiState,
     onUpdateRival: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
     onPickRivalLogo: () -> Unit,
+    onUpdateStadiumName: (String) -> Unit,
     onResetMatch: () -> Unit,
 ) {
     SectionTitle(stringResource(R.string.section_rival_team))
@@ -354,6 +379,16 @@ private fun RivalMatchTab(
         onSecondaryColorSelect = { onUpdateRival(null, null, null, it, false) },
         onPickLogo = onPickRivalLogo,
         onClearLogo = { onUpdateRival(null, null, null, null, true) },
+    )
+
+    OutlinedTextField(
+        value = state.match.stadiumName,
+        onValueChange = onUpdateStadiumName,
+        label = { Text(stringResource(R.string.label_stadium_name)) },
+        placeholder = { Text(stringResource(R.string.placeholder_stadium_name)) },
+        singleLine = true,
+        colors = studioTextFieldColors(),
+        modifier = Modifier.fillMaxWidth().testTag("stadium_name_input"),
     )
 
     OutlinedButton(
@@ -552,6 +587,10 @@ private fun GraphicsSetupTab(
     onUpdateWatermarkSize: (Float) -> Unit,
     onPickWatermarkLogo: () -> Unit,
     onClearWatermarkLogo: () -> Unit,
+    onToggleGoalAudioEnabled: (Boolean) -> Unit,
+    onPickGoalAudios: () -> Unit,
+    onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
+    onRemoveGoalAudioClip: (String) -> Unit,
 ) {
     // Live scaled preview of the Champions League scoreboard
     Surface(
@@ -708,6 +747,112 @@ private fun GraphicsSetupTab(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("watermark_size_slider"),
                     )
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_goal_audios))
+
+    // Random Goal Sound Effects Manager (supports multiple saved audio files)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_goal_audio_enabled),
+                checked = state.overlay.goalAudioEnabled,
+                onCheckedChange = onToggleGoalAudioEnabled,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_goal_audios),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
+
+            OutlinedButton(
+                onClick = onPickGoalAudios,
+                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("add_goal_audios_button"),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.action_add_goal_audios), fontWeight = FontWeight.SemiBold)
+            }
+
+            if (state.overlay.goalAudioClips.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.empty_goal_audios),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    state.overlay.goalAudioClips.forEach { clip ->
+                        val isPlaying = state.playingPreviewAudioId == clip.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ObsidianBlack,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isPlaying) PitchEmerald.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.5f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MusicNote,
+                                    contentDescription = null,
+                                    tint = if (isPlaying) PitchEmerald else SoftSilver,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = clip.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onTogglePreviewGoalAudio(clip) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = stringResource(
+                                            if (isPlaying) R.string.action_stop_audio else R.string.action_play_audio,
+                                        ),
+                                        tint = PitchEmerald,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveGoalAudioClip(clip.id) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete_audio),
+                                        tint = LiveCrimson,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
