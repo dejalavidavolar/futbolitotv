@@ -58,6 +58,7 @@ import com.example.ui.components.BroadcastOverlayLayer
 import com.example.ui.components.CameraViewfinder
 import com.example.ui.components.EcoScreenBlackoutOverlay
 import com.example.ui.components.MinimalistHudLayer
+import com.example.ui.components.ReplayVideoOverlay
 import com.example.ui.components.SetupModalSheet
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PitchEmerald
@@ -316,22 +317,31 @@ fun StudioScreen(
         state.connectionState is StreamConnectionState.Connecting
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + target FPS)
+        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + replay buffer)
         CameraViewfinder(
             hasCameraPermission = hasCameraPermission,
             zoomRatio = state.zoomRatio,
             targetFps = state.streamSettings.videoProfile.fps,
             isStreamingActive = isStreamingActive,
+            enablePreviewReplayBuffer = state.overlay.goalReplayEnabled,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
+            onPreviewReplayFrame = { frame -> viewModel.onPreviewReplayFrame(frame) },
             onTapScreen = { viewModel.toggleHudVisibility() },
             onPinchZoom = { viewModel.setZoomRatio(it) },
         )
 
-        // Layer 2: Broadcast TV Overlays (Exact Champions Scoreboard Top-Left + Transparent Icon Watermark Top-Right)
+        // Layer 1.5: Instant 10-15s Goal Replay Video Overlay (auto-returns to live camera when done)
+        ReplayVideoOverlay(
+            replayState = state.replayPlaybackState,
+            onReplayFinished = { replayId -> viewModel.onReplayPlaybackFinished(replayId) },
+        )
+
+        // Layer 2: Broadcast TV Overlays (Scoreboard + Movable Watermark + Intro + REPETICIÓN + UCL Transition Wipe)
         BroadcastOverlayLayer(
             match = state.match,
             overlay = state.overlay,
             connectionState = state.connectionState,
+            replayTransition = state.replayTransition,
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
@@ -439,8 +449,12 @@ fun StudioScreen(
             onUpdateScoreboardScale = { scale -> viewModel.updateScoreboardScale(scale) },
             onToggleWatermark = { show -> viewModel.updateOverlay { it.copy(showWatermark = show) } },
             onUpdateWatermarkSize = { sizeDp -> viewModel.updateWatermarkSize(sizeDp) },
+            onUpdateWatermarkOffset = { ox, oy -> viewModel.updateWatermarkOffset(ox, oy) },
+            onResetWatermarkPosition = { viewModel.resetWatermarkPosition() },
             onPickWatermarkLogo = { uri -> viewModel.persistPickedWatermarkLogo(uri) },
             onClearWatermarkLogo = { viewModel.clearWatermarkLogo() },
+            onToggleGoalReplayEnabled = { enabled -> viewModel.toggleGoalReplayEnabled(enabled) },
+            onSelectGoalReplayDuration = { sec -> viewModel.updateGoalReplayDuration(sec) },
             onToggleGoalAudioEnabled = { enabled -> viewModel.toggleGoalAudioEnabled(enabled) },
             onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
             onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },

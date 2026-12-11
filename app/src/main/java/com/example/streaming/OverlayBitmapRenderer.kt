@@ -85,14 +85,58 @@ class OverlayBitmapRenderer(
         val margin = 34f * baseScale
 
         if (overlay.showScoreboard) {
-            drawChampionsScoreboard(match, margin, baseScale * overlay.scoreboardScale.coerceIn(0.70f, 1.50f))
+            drawChampionsScoreboard(match, margin, baseScale * overlay.scoreboardScale.coerceIn(0.50f, 1.50f))
         }
         if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
-            drawTransparentWatermarkIcon(overlay.watermarkLogoUri, margin, overlay.watermarkSizeDp)
+            drawTransparentWatermarkIcon(
+                logoUri = overlay.watermarkLogoUri,
+                margin = margin,
+                watermarkSizeDp = overlay.watermarkSizeDp,
+                offsetX = overlay.watermarkOffsetX,
+                offsetY = overlay.watermarkOffsetY,
+            )
         }
         match.activeMatchIntro?.let { intro ->
             drawChampionsMatchIntroCard(intro, match.home, match.away)
         }
+        if (match.isReplayActive) {
+            drawReplayCornerBadge()
+        }
+    }
+
+    private fun drawReplayCornerBadge() {
+        val badgeW = 190f * baseScale
+        val badgeH = 44f * baseScale
+        val hairlineH = 3.5f * baseScale
+        val accentW = 7f * baseScale
+        val left = width - badgeW
+        val bottom = height - 28f * baseScale
+        val top = bottom - badgeH
+
+        // Top magenta -> violet -> blue -> cyan hairline
+        fillPaint.shader = LinearGradient(
+            left, top - hairlineH, width.toFloat(), top - hairlineH,
+            intArrayOf(colWipeMagenta, colWipeViolet, colWipeBlue, colWipeCyan),
+            null,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(left, top - hairlineH, width.toFloat(), top, fillPaint)
+        fillPaint.shader = null
+
+        // Pure white rectangular edge-flush badge
+        fillPaint.color = Color.WHITE
+        canvas.drawRect(left, top, width.toFloat(), bottom, fillPaint)
+
+        // Left cobalt blue accent bar
+        fillPaint.color = colStarballBlue
+        canvas.drawRect(left, top, left + accentW, bottom, fillPaint)
+
+        // Crisp dark REPETICIÓN lettering matching the scoreboard clock typography
+        textBold.color = Color.parseColor("#FF0A0A0A")
+        textBold.textSize = 20f * baseScale
+        textBold.textAlign = Paint.Align.CENTER
+        val baseline = top + badgeH / 2f - (textBold.descent() + textBold.ascent()) / 2f
+        canvas.drawText("REPETICIÓN", left + accentW + (badgeW - accentW) / 2f, baseline, textBold)
     }
 
     private fun drawChampionsMatchIntroCard(
@@ -407,12 +451,20 @@ class OverlayBitmapRenderer(
         canvas.drawText(abbr.take(3).uppercase(), textCenterX, baseline, textRegular)
     }
 
-    private fun drawTransparentWatermarkIcon(logoUri: String, margin: Float, watermarkSizeDp: Float) {
+    private fun drawTransparentWatermarkIcon(
+        logoUri: String,
+        margin: Float,
+        watermarkSizeDp: Float,
+        offsetX: Float,
+        offsetY: Float,
+    ) {
         val logoBitmap = loadCachedLocalBitmap(logoUri) ?: return
         val maxSize = (watermarkSizeDp.coerceIn(24f, 96f) / 46f) * 68f * baseScale
-        val right = width - margin
-        val top = margin
-        drawBitmapFit(logoBitmap, RectF(right - maxSize, top, right, top + maxSize))
+        val availW = (width - margin * 2f - maxSize).coerceAtLeast(0f)
+        val availH = (height - margin * 2f - maxSize).coerceAtLeast(0f)
+        val left = margin + availW * offsetX.coerceIn(0f, 1f)
+        val top = margin + availH * offsetY.coerceIn(0f, 1f)
+        drawBitmapFit(logoBitmap, RectF(left, top, left + maxSize, top + maxSize))
     }
 
     private fun drawBitmapFit(bmp: Bitmap, bounds: RectF) {

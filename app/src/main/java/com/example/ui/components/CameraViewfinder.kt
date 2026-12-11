@@ -9,6 +9,8 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -40,11 +42,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import java.util.concurrent.Executors
 
 /**
  * Full-bleed hardware CameraX viewfinder locked to the main rear camera,
  * using PERFORMANCE SurfaceView mode for battery efficiency, smooth interpolated zoom,
- * and 30fps/60fps target frame-rate capture support.
+ * 30fps/60fps target capture support, and lightweight preview replay buffering
+ * (never exceeding 2 CameraX surfaces so mid-range Camera2 LIMITED devices stay 100% stable).
  */
 @OptIn(ExperimentalCamera2Interop::class)
 @Composable
@@ -53,7 +57,9 @@ fun CameraViewfinder(
     zoomRatio: Float,
     targetFps: Int,
     isStreamingActive: Boolean,
+    enablePreviewReplayBuffer: Boolean,
     encoderSurfaceProvider: Preview.SurfaceProvider,
+    onPreviewReplayFrame: (ImageProxy) -> Unit,
     onTapScreen: () -> Unit,
     onPinchZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -63,8 +69,14 @@ fun CameraViewfinder(
     var cameraUnavailable by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var gestureZoom by remember { mutableFloatStateOf(zoomRatio) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    // Smooth cinematic zoom interpolation so 1x -> 1.5x -> 2x never snaps abruptly
+    DisposableEffect(Unit) {
+        onDispose {
+            analysisExecutor.shutdownNow()
+        }
+    }
+
     val smoothZoom by animateFloatAsState(
         targetValue = zoomRatio,
         animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
@@ -117,7 +129,7 @@ fun CameraViewfinder(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            DisposableEffect(lifecycleOwner, isStreamingActive, targetFps) {
+            DisposableEffect(lifecycleOwner, isStreamingActive, targetFps, enablePreviewReplayBuffer) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
                 var provider: ProcessCameraProvider? = null
@@ -148,28 +160,53 @@ fun CameraViewfinder(
                         }
 
                         provider?.unbindAll()
-                        boundCamera = if (isStreamingActive) {
-                            val encoderBuilder = Preview.Builder().also { builder ->
-                                runCatching {
-                                    Camera2Interop.Extender(builder)
-                                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                        boundCamera = when {
+                            isStreamingActive -> {
+                                // Live stream uses 2 surfaces: displayPreview + hardware encoderPreview (H.264 buffer records replay)
+                                val encoderBuilder = Preview.Builder().also { builder ->
+                                    runCatching {
+                                        Camera2Interop.Extender(builder)
+                                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                                    }
                                 }
+                                val encoderPreview = encoderBuilder.build().apply {
+                                    surfaceProvider = encoderSurfaceProvider
+                                }
+                                provider?.bindToLifecycle(
+                                    lifecycleOwner,
+                                    availableSelector,
+                                    displayPreview,
+                                    encoderPreview,
+                                )
                             }
-                            val encoderPreview = encoderBuilder.build().apply {
-                                surfaceProvider = encoderSurfaceProvider
+                            enablePreviewReplayBuffer -> {
+                                // Offline preview mode uses 2 surfaces: displayPreview + lightweight ImageAnalysis replay buffer
+                                val analysis = ImageAnalysis.Builder()
+                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                    .build()
+                                    .apply {
+                                        setAnalyzer(analysisExecutor) { imageProxy ->
+                                            try {
+                                                onPreviewReplayFrame(imageProxy)
+                                            } finally {
+                                                imageProxy.close()
+                                            }
+                                        }
+                                    }
+                                provider?.bindToLifecycle(
+                                    lifecycleOwner,
+                                    availableSelector,
+                                    displayPreview,
+                                    analysis,
+                                )
                             }
-                            provider?.bindToLifecycle(
-                                lifecycleOwner,
-                                availableSelector,
-                                displayPreview,
-                                encoderPreview,
-                            )
-                        } else {
-                            provider?.bindToLifecycle(
-                                lifecycleOwner,
-                                availableSelector,
-                                displayPreview,
-                            )
+                            else -> {
+                                provider?.bindToLifecycle(
+                                    lifecycleOwner,
+                                    availableSelector,
+                                    displayPreview,
+                                )
+                            }
                         }
                         val state = boundCamera?.cameraInfo?.zoomState?.value
                         val minZ = state?.minZoomRatio ?: 1.0f

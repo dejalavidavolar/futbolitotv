@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -37,9 +39,12 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -94,7 +99,6 @@ import com.example.model.StudioUiState
 import com.example.model.TeamInfo
 import com.example.model.VideoProfile
 import com.example.model.YouTubePrivacy
-import com.example.ui.theme.JerseySwatches
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianBlack
@@ -142,8 +146,12 @@ fun SetupModalSheet(
     onUpdateScoreboardScale: (Float) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
     onUpdateWatermarkSize: (Float) -> Unit,
+    onUpdateWatermarkOffset: (Float, Float) -> Unit,
+    onResetWatermarkPosition: () -> Unit,
     onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
     onClearWatermarkLogo: () -> Unit,
+    onToggleGoalReplayEnabled: (Boolean) -> Unit,
+    onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
     onAddGoalAudioClips: (List<Uri>) -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
@@ -294,8 +302,12 @@ fun SetupModalSheet(
                         onUpdateScoreboardScale = onUpdateScoreboardScale,
                         onToggleWatermark = onToggleWatermark,
                         onUpdateWatermarkSize = onUpdateWatermarkSize,
+                        onUpdateWatermarkOffset = onUpdateWatermarkOffset,
+                        onResetWatermarkPosition = onResetWatermarkPosition,
                         onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
                         onClearWatermarkLogo = onClearWatermarkLogo,
+                        onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
+                        onSelectGoalReplayDuration = onSelectGoalReplayDuration,
                         onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
                         onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                         onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
@@ -410,11 +422,6 @@ private fun MyTeamTab(
     onPickHomeLogo: () -> Unit,
 ) {
     SectionTitle(stringResource(R.string.section_my_team))
-    Text(
-        text = stringResource(R.string.subtitle_my_team),
-        style = MaterialTheme.typography.bodySmall,
-        color = SoftSilver,
-    )
 
     TeamEditorCard(
         label = stringResource(R.string.label_home_team),
@@ -439,6 +446,8 @@ private fun TeamEditorCard(
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
 ) {
+    var activeColorPickerTarget by remember { mutableStateOf<Int?>(null) }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
@@ -483,27 +492,24 @@ private fun TeamEditorCard(
                 )
             }
 
-            // Primary color (Top half of stripe)
-            Text(
-                text = stringResource(R.string.label_color_primary),
-                style = MaterialTheme.typography.bodySmall,
-                color = MutedSlate,
-            )
-            ColorSwatchRow(
-                selectedArgb = team.colorArgb,
-                onSelect = onPrimaryColorSelect,
-            )
-
-            // Secondary color (Bottom half of stripe)
-            Text(
-                text = stringResource(R.string.label_color_secondary),
-                style = MaterialTheme.typography.bodySmall,
-                color = MutedSlate,
-            )
-            ColorSwatchRow(
-                selectedArgb = team.secondaryColorArgb,
-                onSelect = onSecondaryColorSelect,
-            )
+            // Modern interactive HSV Color Wheel tiles for Primary & Secondary team colors
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ColorPickerTileButton(
+                    label = stringResource(R.string.label_color_primary),
+                    colorArgb = team.colorArgb,
+                    onClick = { activeColorPickerTarget = 1 },
+                    modifier = Modifier.weight(1f).testTag("team_primary_color_button"),
+                )
+                ColorPickerTileButton(
+                    label = stringResource(R.string.label_color_secondary),
+                    colorArgb = team.secondaryColorArgb,
+                    onClick = { activeColorPickerTarget = 2 },
+                    modifier = Modifier.weight(1f).testTag("team_secondary_color_button"),
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -539,42 +545,26 @@ private fun TeamEditorCard(
             }
         }
     }
-}
 
-@Composable
-private fun ColorSwatchRow(
-    selectedArgb: Long,
-    onSelect: (Long) -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-    ) {
-        JerseySwatches.forEach { argb ->
-            val selected = selectedArgb == argb
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(argb))
-                    .border(
-                        width = if (selected) 2.5.dp else 1.dp,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                        shape = CircleShape,
-                    )
-                    .clickable { onSelect(argb) },
-            ) {
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = if (argb == 0xFFF8FAFCL || argb == 0xFFFACC15L) ObsidianBlack else Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
+    when (activeColorPickerTarget) {
+        1 -> ColorWheelPickerDialog(
+            title = stringResource(R.string.label_color_primary),
+            initialColorArgb = team.colorArgb,
+            onDismiss = { activeColorPickerTarget = null },
+            onConfirm = { colorLong ->
+                onPrimaryColorSelect(colorLong)
+                activeColorPickerTarget = null
+            },
+        )
+        2 -> ColorWheelPickerDialog(
+            title = stringResource(R.string.label_color_secondary),
+            initialColorArgb = team.secondaryColorArgb,
+            onDismiss = { activeColorPickerTarget = null },
+            onConfirm = { colorLong ->
+                onSecondaryColorSelect(colorLong)
+                activeColorPickerTarget = null
+            },
+        )
     }
 }
 
@@ -585,8 +575,12 @@ private fun GraphicsSetupTab(
     onUpdateScoreboardScale: (Float) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
     onUpdateWatermarkSize: (Float) -> Unit,
+    onUpdateWatermarkOffset: (Float, Float) -> Unit,
+    onResetWatermarkPosition: () -> Unit,
     onPickWatermarkLogo: () -> Unit,
     onClearWatermarkLogo: () -> Unit,
+    onToggleGoalReplayEnabled: (Boolean) -> Unit,
+    onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
     onPickGoalAudios: () -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
@@ -648,7 +642,7 @@ private fun GraphicsSetupTab(
                 Slider(
                     value = state.overlay.scoreboardScale,
                     onValueChange = onUpdateScoreboardScale,
-                    valueRange = 0.70f..1.50f,
+                    valueRange = 0.50f..1.50f,
                     colors = SliderDefaults.colors(
                         thumbColor = PitchEmerald,
                         activeTrackColor = PitchEmerald,
@@ -747,6 +741,236 @@ private fun GraphicsSetupTab(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("watermark_size_slider"),
                     )
+                }
+
+                // Watermark horizontal (X) & vertical (Y) position sliders + fine directional nudges
+                val posXPct = (state.overlay.watermarkOffsetX * 100f).roundToInt()
+                val posYPct = (state.overlay.watermarkOffsetY * 100f).roundToInt()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_watermark_pos_x),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SoftSilver,
+                        )
+                        Text(
+                            text = "$posXPct%",
+                            fontFamily = TelemetryMonoFont,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PitchEmerald,
+                        )
+                    }
+                    Slider(
+                        value = state.overlay.watermarkOffsetX,
+                        onValueChange = { x -> onUpdateWatermarkOffset(x, state.overlay.watermarkOffsetY) },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = PitchEmerald,
+                            activeTrackColor = PitchEmerald,
+                            inactiveTrackColor = SlateOutline,
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("watermark_pos_x_slider"),
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_watermark_pos_y),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SoftSilver,
+                        )
+                        Text(
+                            text = "$posYPct%",
+                            fontFamily = TelemetryMonoFont,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PitchEmerald,
+                        )
+                    }
+                    Slider(
+                        value = state.overlay.watermarkOffsetY,
+                        onValueChange = { y -> onUpdateWatermarkOffset(state.overlay.watermarkOffsetX, y) },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = PitchEmerald,
+                            activeTrackColor = PitchEmerald,
+                            inactiveTrackColor = SlateOutline,
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("watermark_pos_y_slider"),
+                    )
+
+                    // Compact directional nudge pad + reset position button
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianBlack,
+                                border = BorderStroke(1.dp, SlateOutline),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onUpdateWatermarkOffset(
+                                            (state.overlay.watermarkOffsetX - 0.05f).coerceIn(0f, 1f),
+                                            state.overlay.watermarkOffsetY,
+                                        )
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_left"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Mover izquierda",
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianBlack,
+                                border = BorderStroke(1.dp, SlateOutline),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onUpdateWatermarkOffset(
+                                            state.overlay.watermarkOffsetX,
+                                            (state.overlay.watermarkOffsetY - 0.05f).coerceIn(0f, 1f),
+                                        )
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_up"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = "Mover arriba",
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianBlack,
+                                border = BorderStroke(1.dp, SlateOutline),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onUpdateWatermarkOffset(
+                                            state.overlay.watermarkOffsetX,
+                                            (state.overlay.watermarkOffsetY + 0.05f).coerceIn(0f, 1f),
+                                        )
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_down"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Mover abajo",
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianBlack,
+                                border = BorderStroke(1.dp, SlateOutline),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onUpdateWatermarkOffset(
+                                            (state.overlay.watermarkOffsetX + 0.05f).coerceIn(0f, 1f),
+                                            state.overlay.watermarkOffsetY,
+                                        )
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("watermark_nudge_right"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Mover derecha",
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onResetWatermarkPosition,
+                            border = BorderStroke(1.dp, SlateOutline),
+                            modifier = Modifier.height(44.dp).testTag("watermark_reset_pos_button"),
+                        ) {
+                            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_reset_position))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_goal_replay))
+
+    // Automatic 10-15s Instant Goal Replay toggle + duration selector
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_goal_replay_enabled),
+                checked = state.overlay.goalReplayEnabled,
+                onCheckedChange = onToggleGoalReplayEnabled,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_goal_replay),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
+            if (state.overlay.goalReplayEnabled) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Replay,
+                        contentDescription = null,
+                        tint = PitchEmerald,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.label_goal_replay_duration),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SoftSilver,
+                        modifier = Modifier.weight(1f),
+                    )
+                    listOf(10, 12, 15).forEach { seconds ->
+                        val selected = state.overlay.goalReplayDurationSec == seconds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectGoalReplayDuration(seconds) },
+                            label = {
+                                Text(
+                                    text = "${seconds}s",
+                                    fontFamily = TelemetryMonoFont,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
+                                selectedLabelColor = PitchEmerald,
+                            ),
+                            modifier = Modifier.testTag("goal_replay_duration_${seconds}s"),
+                        )
+                    }
                 }
             }
         }

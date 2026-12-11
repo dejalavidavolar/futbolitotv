@@ -1,0 +1,177 @@
+package com.example.ui.components
+
+import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.model.ReplayPlaybackState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Full-bleed hardware replay video player layered cleanly over CameraViewfinder
+ * and beneath BroadcastOverlayLayer whenever a 10-15s goal replay is active.
+ */
+@Composable
+fun ReplayVideoOverlay(
+    replayState: ReplayPlaybackState,
+    onReplayFinished: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (replayState) {
+        ReplayPlaybackState.Idle -> Unit
+        is ReplayPlaybackState.PlayingMp4 -> {
+            Mp4ReplayPlayerView(
+                replayId = replayState.id,
+                filePath = replayState.filePath,
+                onFinished = { onReplayFinished(replayState.id) },
+                modifier = modifier,
+            )
+        }
+        is ReplayPlaybackState.PlayingFrames -> {
+            FramesReplayPlayerView(
+                replayState = replayState,
+                onFinished = { onReplayFinished(replayState.id) },
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Mp4ReplayPlayerView(
+    replayId: Long,
+    filePath: String,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var mediaPlayer by remember(replayId) { mutableStateOf<MediaPlayer?>(null) }
+
+    DisposableEffect(replayId) {
+        onDispose {
+            mediaPlayer?.let { mp ->
+                runCatching { if (mp.isPlaying) mp.stop() }
+                runCatching { mp.release() }
+            }
+            mediaPlayer = null
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            val surface = Surface(st)
+                            runCatching {
+                                val mp = MediaPlayer().apply {
+                                    setDataSource(filePath)
+                                    setVolume(0f, 0f)
+                                    setSurface(surface)
+                                    setOnCompletionListener { onFinished() }
+                                    setOnErrorListener { _, _, _ ->
+                                        onFinished()
+                                        true
+                                    }
+                                    prepare()
+                                    start()
+                                }
+                                mediaPlayer = mp
+                            }.onFailure {
+                                runCatching { surface.release() }
+                                onFinished()
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            mediaPlayer?.let { mp ->
+                                runCatching { if (mp.isPlaying) mp.stop() }
+                                runCatching { mp.release() }
+                            }
+                            mediaPlayer = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun FramesReplayPlayerView(
+    replayState: ReplayPlaybackState.PlayingFrames,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var currentBitmap by remember(replayState.id) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(replayState.id) {
+        val frames = replayState.frames
+        if (frames.isEmpty()) {
+            onFinished()
+            return@LaunchedEffect
+        }
+        val firstTs = frames.first().timestampMs
+        val playbackStartMs = System.currentTimeMillis()
+
+        for (frame in frames) {
+            val targetElapsedMs = (frame.timestampMs - firstTs).coerceAtLeast(0L)
+            val currentElapsedMs = System.currentTimeMillis() - playbackStartMs
+            val waitMs = targetElapsedMs - currentElapsedMs
+            if (waitMs > 4L) {
+                delay(waitMs.coerceAtMost(250L))
+            }
+            val decoded = withContext(Dispatchers.Default) {
+                runCatching {
+                    BitmapFactory.decodeByteArray(frame.jpegBytes, 0, frame.jpegBytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            if (decoded != null) {
+                currentBitmap = decoded
+            }
+        }
+        delay(220L)
+        onFinished()
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        currentBitmap?.let { bmp ->
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}

@@ -65,6 +65,30 @@ data class MatchIntroBanner(
     val stadiumName: String,
 )
 
+data class ReplayCapturedFrame(
+    val timestampMs: Long,
+    val jpegBytes: ByteArray,
+)
+
+sealed interface ReplayPlaybackState {
+    data object Idle : ReplayPlaybackState
+    data class PlayingMp4(
+        val id: Long,
+        val filePath: String,
+        val durationMs: Long,
+    ) : ReplayPlaybackState
+
+    data class PlayingFrames(
+        val id: Long,
+        val frames: List<ReplayCapturedFrame>,
+    ) : ReplayPlaybackState
+}
+
+data class ReplayTransitionEvent(
+    val id: Long,
+    val durationMs: Long = 960L,
+)
+
 data class TeamInfo(
     val name: String,
     val abbreviation: String,
@@ -92,6 +116,7 @@ data class MatchState(
     val clockRunning: Boolean = false,
     val activeGoalBanner: GoalBanner? = null,
     val activeMatchIntro: MatchIntroBanner? = null,
+    val isReplayActive: Boolean = false,
 ) {
     fun formattedClock(): String {
         val minutes = elapsedSeconds / 60
@@ -102,12 +127,16 @@ data class MatchState(
 
 data class OverlayConfig(
     val showScoreboard: Boolean = true,
-    val scoreboardScale: Float = 1.0f,
+    val scoreboardScale: Float = 0.70f,
     val showWatermark: Boolean = true,
     val watermarkLogoUri: String? = null,
     val watermarkSizeDp: Float = 46f,
+    val watermarkOffsetX: Float = 1.0f,
+    val watermarkOffsetY: Float = 0.0f,
     val goalAudioEnabled: Boolean = true,
     val goalAudioClips: List<GoalAudioClip> = emptyList(),
+    val goalReplayEnabled: Boolean = true,
+    val goalReplayDurationSec: Int = 12,
 )
 
 data class YouTubeAccountState(
@@ -179,4 +208,6 @@ data class StudioUiState(
     val zoomRatio: Float = 1.0f,
     val setupSheetTab: SetupTab? = null,
     val playingPreviewAudioId: String? = null,
+    val replayPlaybackState: ReplayPlaybackState = ReplayPlaybackState.Idle,
+    val replayTransition: ReplayTransitionEvent? = null,
 )

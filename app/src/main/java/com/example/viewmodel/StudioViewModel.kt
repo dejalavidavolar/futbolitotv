@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GoalAudioPlayer
@@ -14,6 +15,8 @@ import com.example.model.GoalAudioClip
 import com.example.model.GoalBanner
 import com.example.model.MatchIntroBanner
 import com.example.model.OverlayConfig
+import com.example.model.ReplayPlaybackState
+import com.example.model.ReplayTransitionEvent
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
@@ -22,8 +25,10 @@ import com.example.model.VideoProfile
 import com.example.model.YouTubeAccountState
 import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
+import com.example.streaming.PreviewFrameRingBuffer
 import com.example.youtube.YouTubeAccountAuthHelper
 import com.example.youtube.YouTubeLiveApiClient
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +38,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -40,6 +47,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = StudioPreferencesRepository(appContext)
     private val youtubeApi = YouTubeLiveApiClient()
     private val goalAudioPlayer = GoalAudioPlayer(appContext)
+    private val previewReplayBuffer = PreviewFrameRingBuffer()
     val broadcastEngine = LiveBroadcastEngine(appContext)
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -49,8 +57,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var hudAutoHideJob: Job? = null
     private var bannerDismissJob: Job? = null
     private var matchIntroDismissJob: Job? = null
+    private var replayOrchestrationJob: Job? = null
+    private var replayTransitionClearJob: Job? = null
+    private var activeReplayTempFile: File? = null
+
     private var bannerIdCounter = 0L
     private var introIdCounter = 0L
+    private var replayIdCounter = 0L
+    private var transitionIdCounter = 0L
 
     init {
         broadcastEngine.setMicMuted(false)
@@ -100,6 +114,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    // --- Preview Replay Frame Buffering ---
+
+    fun onPreviewReplayFrame(imageProxy: ImageProxy) {
+        val state = _uiState.value
+        if (!state.overlay.goalReplayEnabled || state.match.isReplayActive) return
+        previewReplayBuffer.offerImageProxy(imageProxy)
     }
 
     // --- HUD & Zoom ---
@@ -261,6 +283,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             is StreamConnectionState.Live,
             is StreamConnectionState.Connecting,
             is StreamConnectionState.Reconnecting -> {
+                cancelActiveReplayImmediate()
                 val activeToken = state.youtubeAccount.accessToken
                 val activeBroadcastId = state.youtubeAccount.activeBroadcastId
                 broadcastEngine.stopBroadcast()
@@ -359,7 +382,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Match Controls (Broadcast Goal Animations + Random Goal Audio + 5s Kickoff Intro) ---
+    // --- Match Controls (Optimized Goal Animation + Random Audio + Automatic 10-15s Instant Replay) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
@@ -387,15 +410,147 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 scoreLine = "${match.home.abbreviation} ${match.home.score} - ${match.away.score} ${match.away.abbreviation}",
                 accentColorArgb = scorer.colorArgb,
                 secondaryColorArgb = scorer.secondaryColorArgb,
-                durationMs = if (isHome) 4_220L else 3_420L,
+                durationMs = if (isHome) 6_650L else 5_200L,
             )
+
             // Play a random configured goal audio clip for either team
             val overlay = currentState.overlay
             if (overlay.goalAudioEnabled && overlay.goalAudioClips.isNotEmpty()) {
                 goalAudioPlayer.playRandom(overlay.goalAudioClips)
             }
+
+            // Launch automatic 10-15s instant goal replay preceded by official Champions League transition wipe
+            if (overlay.goalReplayEnabled && !match.isReplayActive) {
+                scheduleInstantGoalReplay(overlay.goalReplayDurationSec)
+            }
         } else {
             pushOverlayToEncoder()
+        }
+    }
+
+    private fun scheduleInstantGoalReplay(durationSec: Int) {
+        replayOrchestrationJob?.cancel()
+        replayOrchestrationJob = viewModelScope.launch {
+            // Brief capture window (1.1s) after +1 so the ball impact & initial celebration are cleanly included
+            delay(1_100L)
+
+            val isLive = broadcastEngine.isCurrentlyStreaming()
+            val preparedMp4 = if (isLive) {
+                withContext(Dispatchers.IO) { broadcastEngine.exportLiveReplayMp4(durationSec) }
+            } else {
+                null
+            }
+            val preparedFrames = if (preparedMp4 == null) {
+                withContext(Dispatchers.Default) { previewReplayBuffer.snapshotLastSeconds(durationSec) }
+            } else {
+                emptyList()
+            }
+
+            if (preparedMp4 == null && preparedFrames.isEmpty()) {
+                return@launch
+            }
+
+            // Let viewers enjoy the initial goal celebration on the scoreboard (~1.8s), then fire Champions League Wipe!
+            delay(1_800L)
+
+            val replayId = ++replayIdCounter
+            triggerReplayTransitionWipe(durationMs = 960L)
+
+            // Cut seamlessly from Live -> Replay right when the Glass Starball wipe covers 100% of the screen
+            delay(440L)
+
+            if (preparedMp4 != null) {
+                val (mp4File, clipDurationMs) = preparedMp4
+                activeReplayTempFile?.let { runCatching { it.delete() } }
+                activeReplayTempFile = mp4File
+
+                _uiState.update {
+                    it.copy(
+                        match = it.match.copy(isReplayActive = true),
+                        replayPlaybackState = ReplayPlaybackState.PlayingMp4(
+                            id = replayId,
+                            filePath = mp4File.absolutePath,
+                            durationMs = clipDurationMs,
+                        ),
+                    )
+                }
+                pushOverlayToEncoder()
+
+                // Inject the exact same replay into the live YouTube RTMP stream!
+                broadcastEngine.startLiveStreamReplay(mp4File) {
+                    onReplayPlaybackFinished(replayId)
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        match = it.match.copy(isReplayActive = true),
+                        replayPlaybackState = ReplayPlaybackState.PlayingFrames(
+                            id = replayId,
+                            frames = preparedFrames,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onReplayPlaybackFinished(replayId: Long) {
+        val currentReplay = _uiState.value.replayPlaybackState
+        val matchesCurrent = when (currentReplay) {
+            is ReplayPlaybackState.PlayingMp4 -> currentReplay.id == replayId
+            is ReplayPlaybackState.PlayingFrames -> currentReplay.id == replayId
+            ReplayPlaybackState.Idle -> false
+        }
+        if (!matchesCurrent) return
+
+        replayOrchestrationJob?.cancel()
+        replayOrchestrationJob = viewModelScope.launch {
+            // Official Champions League exit wipe returning cleanly to live real-time feed
+            triggerReplayTransitionWipe(durationMs = 820L)
+            delay(380L)
+
+            broadcastEngine.stopLiveStreamReplay()
+            _uiState.update {
+                it.copy(
+                    match = it.match.copy(isReplayActive = false),
+                    replayPlaybackState = ReplayPlaybackState.Idle,
+                )
+            }
+            pushOverlayToEncoder()
+
+            activeReplayTempFile?.let { file ->
+                withContext(Dispatchers.IO) { runCatching { file.delete() } }
+            }
+            activeReplayTempFile = null
+        }
+    }
+
+    private fun cancelActiveReplayImmediate() {
+        replayOrchestrationJob?.cancel()
+        replayTransitionClearJob?.cancel()
+        broadcastEngine.stopLiveStreamReplay()
+        _uiState.update {
+            it.copy(
+                match = it.match.copy(isReplayActive = false),
+                replayPlaybackState = ReplayPlaybackState.Idle,
+                replayTransition = null,
+            )
+        }
+        activeReplayTempFile?.let { file ->
+            runCatching { file.delete() }
+        }
+        activeReplayTempFile = null
+    }
+
+    private fun triggerReplayTransitionWipe(durationMs: Long) {
+        val event = ReplayTransitionEvent(id = ++transitionIdCounter, durationMs = durationMs)
+        _uiState.update { it.copy(replayTransition = event) }
+        replayTransitionClearJob?.cancel()
+        replayTransitionClearJob = viewModelScope.launch {
+            delay(durationMs + 80L)
+            _uiState.update { state ->
+                if (state.replayTransition?.id == event.id) state.copy(replayTransition = null) else state
+            }
         }
     }
 
@@ -488,6 +643,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         matchClockJob?.cancel()
         bannerDismissJob?.cancel()
         matchIntroDismissJob?.cancel()
+        cancelActiveReplayImmediate()
         _uiState.update { state ->
             state.copy(
                 match = state.match.copy(
@@ -497,13 +653,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     clockRunning = false,
                     activeGoalBanner = null,
                     activeMatchIntro = null,
+                    isReplayActive = false,
                 ),
             )
         }
         pushOverlayToEncoder()
     }
 
-    // --- Team, Stadium, Persistent Media & Goal Audio Clips ---
+    // --- Team, Stadium, Persistent Media, Watermark Position, Replay & Audio Settings ---
 
     fun updateStadiumName(stadiumName: String) {
         _uiState.update { state ->
@@ -581,6 +738,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
+    fun updateWatermarkOffset(offsetX: Float, offsetY: Float) = updateOverlay {
+        it.copy(
+            watermarkOffsetX = offsetX.coerceIn(0f, 1f),
+            watermarkOffsetY = offsetY.coerceIn(0f, 1f),
+        )
+    }
+
+    fun resetWatermarkPosition() = updateWatermarkOffset(1.0f, 0.0f)
+
+    fun toggleGoalReplayEnabled(enabled: Boolean) {
+        if (!enabled) {
+            cancelActiveReplayImmediate()
+            previewReplayBuffer.clear()
+        }
+        updateOverlay { it.copy(goalReplayEnabled = enabled) }
+    }
+
+    fun updateGoalReplayDuration(seconds: Int) = updateOverlay {
+        it.copy(goalReplayDurationSec = seconds.coerceIn(10, 15))
+    }
+
     fun addGoalAudioClips(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
@@ -635,7 +813,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateScoreboardScale(scale: Float) = updateOverlay {
-        it.copy(scoreboardScale = scale.coerceIn(0.70f, 1.50f))
+        it.copy(scoreboardScale = scale.coerceIn(0.50f, 1.50f))
     }
 
     fun updateWatermarkSize(sizeDp: Float) = updateOverlay {
@@ -669,6 +847,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         hudAutoHideJob?.cancel()
         bannerDismissJob?.cancel()
         matchIntroDismissJob?.cancel()
+        cancelActiveReplayImmediate()
+        previewReplayBuffer.clear()
         goalAudioPlayer.release()
         broadcastEngine.release()
     }

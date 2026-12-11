@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
@@ -28,14 +29,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Hardware-accelerated live broadcast engine for YouTube Live (RTMP/RTMPS).
- * Connects CameraX -> OpenGL ES Overlay Compositor -> Hardware H.264 MediaCodec + Hardware AAC MediaCodec -> RtmpPublisher.
+ * Hardware-accelerated live broadcast engine for YouTube Live (RTMP/RTMPS)
+ * with built-in 10-15s H.264 instant goal replay buffer and seamless live replay switching.
  */
 class LiveBroadcastEngine(
     private val appContext: Context,
@@ -43,12 +45,14 @@ class LiveBroadcastEngine(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rtmpPublisher = RtmpPublisher()
+    private val h264ReplayBuffer = H264ReplayRingBuffer()
 
     private val _connectionState = MutableStateFlow<StreamConnectionState>(StreamConnectionState.Idle)
     val connectionState: StateFlow<StreamConnectionState> = _connectionState.asStateFlow()
 
     private val isStreaming = AtomicBoolean(false)
     private val isMicMuted = AtomicBoolean(false)
+    private val isReplayInjecting = AtomicBoolean(false)
     private val overlayVersion = AtomicLong(0L)
     private val framesEncodedWindow = AtomicInteger(0)
     private val droppedFramesCount = AtomicInteger(0)
@@ -61,6 +65,7 @@ class LiveBroadcastEngine(
     private var audioRecord: AudioRecord? = null
     private var compositor: EglOverlayCompositor? = null
     private var overlayRenderer: OverlayBitmapRenderer? = null
+    private var streamReplayPlayer: MediaPlayer? = null
     private var glThread: HandlerThread? = null
     private var glHandler: Handler? = null
     private var pendingSurfaceRequest: SurfaceRequest? = null
@@ -76,6 +81,8 @@ class LiveBroadcastEngine(
         pendingSurfaceRequest = request
         provideCameraSurfaceIfReady()
     }
+
+    fun isCurrentlyStreaming(): Boolean = isStreaming.get()
 
     fun setMicMuted(muted: Boolean) {
         isMicMuted.set(muted)
@@ -93,10 +100,70 @@ class LiveBroadcastEngine(
         }
     }
 
+    /**
+     * Exports the last [durationSec] seconds of the active hardware H.264 stream to a local cache MP4 file.
+     */
+    fun exportLiveReplayMp4(durationSec: Int): Pair<File, Long>? {
+        if (!isStreaming.get()) return null
+        val outFile = File(appContext.cacheDir, "suenos_goal_replay_${System.currentTimeMillis()}.mp4")
+        val durationMs = h264ReplayBuffer.writeLastSecondsToMp4(outFile, durationSec)
+        return if (durationMs > 0L && outFile.exists() && outFile.length() > 0L) {
+            outFile to durationMs
+        } else {
+            runCatching { outFile.delete() }
+            null
+        }
+    }
+
+    /**
+     * Injects [mp4File] directly into the live YouTube RTMP stream via the OpenGL ES replay surface
+     * and automatically switches back to real-time camera upon completion.
+     */
+    fun startLiveStreamReplay(mp4File: File, onCompleted: () -> Unit) {
+        val replaySurface = compositor?.replayInputSurface
+        if (!isStreaming.get() || replaySurface == null || !mp4File.exists()) {
+            return
+        }
+        stopLiveStreamReplay()
+        runCatching {
+            val player = MediaPlayer().apply {
+                setDataSource(mp4File.absolutePath)
+                setVolume(0f, 0f)
+                setSurface(replaySurface)
+                setOnCompletionListener {
+                    stopLiveStreamReplay()
+                    onCompleted()
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopLiveStreamReplay()
+                    onCompleted()
+                    true
+                }
+                prepare()
+            }
+            streamReplayPlayer = player
+            isReplayInjecting.set(true)
+            player.start()
+        }.onFailure {
+            stopLiveStreamReplay()
+            onCompleted()
+        }
+    }
+
+    fun stopLiveStreamReplay() {
+        isReplayInjecting.set(false)
+        streamReplayPlayer?.let { mp ->
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+        streamReplayPlayer = null
+    }
+
     fun startBroadcast(settings: StreamSettings, match: MatchState, overlay: OverlayConfig) {
         if (isStreaming.get()) return
         currentMatch = match
         currentOverlay = overlay
+        h264ReplayBuffer.clear()
 
         if (!settings.hasManualKey) {
             _connectionState.value = StreamConnectionState.Error("Conecta tu cuenta de YouTube o agrega tu clave RTMP para iniciar.")
@@ -153,7 +220,7 @@ class LiveBroadcastEngine(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1) // 1s GOP for crisp 10-15s instant replay cuts
         }
 
         val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -184,17 +251,36 @@ class LiveBroadcastEngine(
                 comp.init()
                 compositor = comp
 
+                // Live camera frame listener (silently drains camera frames while replay is injecting)
                 comp.cameraSurfaceTexture?.setOnFrameAvailableListener({
                     if (!isStreaming.get()) return@setOnFrameAvailableListener
+                    if (isReplayInjecting.get()) {
+                        runCatching { comp.cameraSurfaceTexture?.updateTexImage() }
+                        return@setOnFrameAvailableListener
+                    }
                     val nowNs = System.nanoTime()
                     if (nowNs - lastFrameNs < frameIntervalNs * 8 / 10) {
-                        // Frame-rate pacing saves GPU & encoder battery on 60Hz camera sensors
                         runCatching { comp.cameraSurfaceTexture?.updateTexImage() }
                         return@setOnFrameAvailableListener
                     }
                     lastFrameNs = nowNs
                     runCatching {
                         comp.drawFrame(renderer.bitmap, overlayVersion.get(), nowNs)
+                    }.onFailure {
+                        droppedFramesCount.incrementAndGet()
+                    }
+                }, handler)
+
+                // Instant goal replay frame listener (feeds MediaPlayer frames straight to YouTube RTMP)
+                comp.replaySurfaceTexture?.setOnFrameAvailableListener({
+                    if (!isStreaming.get() || !isReplayInjecting.get()) {
+                        runCatching { comp.replaySurfaceTexture?.updateTexImage() }
+                        return@setOnFrameAvailableListener
+                    }
+                    val nowNs = System.nanoTime()
+                    lastFrameNs = nowNs
+                    runCatching {
+                        comp.drawReplayFrame(renderer.bitmap, overlayVersion.get(), nowNs)
                     }.onFailure {
                         droppedFramesCount.incrementAndGet()
                     }
@@ -240,6 +326,7 @@ class LiveBroadcastEngine(
                 when {
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val format = codec.outputFormat
+                        h264ReplayBuffer.setOutputFormat(format)
                         val spsBuf = format.getByteBuffer("csd-0")
                         val ppsBuf = format.getByteBuffer("csd-1")
                         if (spsBuf != null && ppsBuf != null) {
@@ -260,8 +347,15 @@ class LiveBroadcastEngine(
                             val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             if (!isConfig && configSent) {
                                 if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
-                                val tsMs = ((bufferInfo.presentationTimeUs - basePtsUs) / 1000L).toInt().coerceAtLeast(0)
+                                val relPtsUs = (bufferInfo.presentationTimeUs - basePtsUs).coerceAtLeast(0L)
+                                val tsMs = (relPtsUs / 1000L).toInt().coerceAtLeast(0)
                                 val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+
+                                // Record live packets into rolling 10-15s replay buffer (skip while playing replay)
+                                if (!isReplayInjecting.get()) {
+                                    h264ReplayBuffer.append(data, relPtsUs, bufferInfo.flags)
+                                }
+
                                 try {
                                     rtmpPublisher.sendVideoFrame(data, tsMs, isKey)
                                     framesEncodedWindow.incrementAndGet()
@@ -382,7 +476,9 @@ class LiveBroadcastEngine(
     }
 
     private fun stopInternal(nextState: StreamConnectionState) {
+        stopLiveStreamReplay()
         isStreaming.set(false)
+        h264ReplayBuffer.clear()
         streamJobs.forEach { it.cancel() }
         streamJobs.clear()
 
