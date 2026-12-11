@@ -1,0 +1,418 @@
+package com.example.streaming
+
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import com.example.model.EnergyPreset
+import com.example.model.MatchState
+import com.example.model.OverlayConfig
+import com.example.model.StreamConnectionState
+import com.example.model.StreamSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Hardware-accelerated live broadcast engine for YouTube Live (RTMP/RTMPS).
+ * Connects CameraX -> OpenGL ES Overlay Compositor -> Hardware H.264 MediaCodec + Hardware AAC MediaCodec -> RtmpPublisher.
+ */
+class LiveBroadcastEngine {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val rtmpPublisher = RtmpPublisher()
+
+    private val _connectionState = MutableStateFlow<StreamConnectionState>(StreamConnectionState.Idle)
+    val connectionState: StateFlow<StreamConnectionState> = _connectionState.asStateFlow()
+
+    private val isStreaming = AtomicBoolean(false)
+    private val isMicMuted = AtomicBoolean(false)
+    private val overlayVersion = AtomicLong(0L)
+    private val framesEncodedWindow = AtomicInteger(0)
+    private val droppedFramesCount = AtomicInteger(0)
+
+    private var currentMatch = MatchState()
+    private var currentOverlay = OverlayConfig()
+
+    private var videoEncoder: MediaCodec? = null
+    private var audioEncoder: MediaCodec? = null
+    private var audioRecord: AudioRecord? = null
+    private var compositor: EglOverlayCompositor? = null
+    private var overlayRenderer: OverlayBitmapRenderer? = null
+    private var glThread: HandlerThread? = null
+    private var glHandler: Handler? = null
+    private var pendingSurfaceRequest: SurfaceRequest? = null
+    private val surfaceExecutor = Executors.newSingleThreadExecutor()
+
+    private var streamJobs = mutableListOf<Job>()
+    private var streamStartMs = 0L
+
+    /**
+     * CameraX SurfaceProvider bound to the secondary Preview use case when broadcasting.
+     */
+    val encoderSurfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
+        pendingSurfaceRequest = request
+        provideCameraSurfaceIfReady()
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        isMicMuted.set(muted)
+    }
+
+    fun updateOverlayState(match: MatchState, overlay: OverlayConfig) {
+        currentMatch = match
+        currentOverlay = overlay
+        val renderer = overlayRenderer
+        if (renderer != null && isStreaming.get()) {
+            glHandler?.post {
+                renderer.render(match, overlay)
+                overlayVersion.incrementAndGet()
+            }
+        }
+    }
+
+    fun startBroadcast(settings: StreamSettings, match: MatchState, overlay: OverlayConfig) {
+        if (isStreaming.get()) return
+        currentMatch = match
+        currentOverlay = overlay
+
+        if (!settings.isConfigured) {
+            _connectionState.value = StreamConnectionState.Error("Agrega tu clave de transmisión de YouTube para iniciar.")
+            return
+        }
+
+        _connectionState.value = StreamConnectionState.Connecting
+        val preset = settings.energyPreset
+
+        val job = scope.launch {
+            try {
+                rtmpPublisher.connect(
+                    fullUrl = settings.fullEndpoint(),
+                    width = preset.width,
+                    height = preset.height,
+                    fps = preset.fps,
+                    videoBitrateBps = preset.videoBitrateBps,
+                    audioBitrateBps = preset.audioBitrateBps,
+                )
+
+                setupHardwarePipeline(preset)
+                isStreaming.set(true)
+                streamStartMs = System.currentTimeMillis()
+                framesEncodedWindow.set(0)
+                droppedFramesCount.set(0)
+                _connectionState.value = StreamConnectionState.Live(startedAtMs = streamStartMs)
+
+                launchVideoDrainLoop()
+                launchAudioPipeline(preset)
+                launchTelemetryLoop()
+            } catch (e: Exception) {
+                val msg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "No se pudo conectar con YouTube Live. Verifica tu conexión y clave RTMP."
+                stopInternal(StreamConnectionState.Error(msg))
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    fun stopBroadcast() {
+        scope.launch {
+            stopInternal(StreamConnectionState.Idle)
+        }
+    }
+
+    fun clearError() {
+        if (_connectionState.value is StreamConnectionState.Error) {
+            _connectionState.value = StreamConnectionState.Idle
+        }
+    }
+
+    private fun setupHardwarePipeline(preset: EnergyPreset) {
+        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, preset.width, preset.height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, preset.videoBitrateBps)
+            setInteger(MediaFormat.KEY_FRAME_RATE, preset.fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        }
+
+        val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        vCodec.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val inputSurface: Surface = vCodec.createInputSurface()
+        vCodec.start()
+        videoEncoder = vCodec
+
+        val renderer = OverlayBitmapRenderer(preset.width, preset.height).apply {
+            render(currentMatch, currentOverlay)
+        }
+        overlayRenderer = renderer
+        overlayVersion.incrementAndGet()
+
+        val thread = HandlerThread("SuenosTvGlThread").apply { start() }
+        glThread = thread
+        val handler = Handler(thread.looper)
+        glHandler = handler
+
+        val initDone = AtomicBoolean(false)
+        var initError: Throwable? = null
+        val frameIntervalNs = 1_000_000_000L / preset.fps.coerceAtLeast(15)
+        var lastFrameNs = 0L
+
+        handler.post {
+            try {
+                val comp = EglOverlayCompositor(inputSurface, preset.width, preset.height)
+                comp.init()
+                compositor = comp
+
+                comp.cameraSurfaceTexture?.setOnFrameAvailableListener({
+                    if (!isStreaming.get()) return@setOnFrameAvailableListener
+                    val nowNs = System.nanoTime()
+                    if (nowNs - lastFrameNs < frameIntervalNs * 8 / 10) {
+                        // Frame-rate pacing saves GPU & encoder battery on 60Hz camera sensors
+                        runCatching { comp.cameraSurfaceTexture?.updateTexImage() }
+                        return@setOnFrameAvailableListener
+                    }
+                    lastFrameNs = nowNs
+                    runCatching {
+                        comp.drawFrame(renderer.bitmap, overlayVersion.get(), nowNs)
+                    }.onFailure {
+                        droppedFramesCount.incrementAndGet()
+                    }
+                }, handler)
+
+                provideCameraSurfaceIfReady()
+            } catch (t: Throwable) {
+                initError = t
+            } finally {
+                initDone.set(true)
+            }
+        }
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (!initDone.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(15)
+        }
+        initError?.let { throw it }
+    }
+
+    private fun provideCameraSurfaceIfReady() {
+        val request = pendingSurfaceRequest ?: return
+        val surface = compositor?.cameraInputSurface ?: return
+        pendingSurfaceRequest = null
+        request.provideSurface(surface, surfaceExecutor) {
+            // Surface released by CameraX
+        }
+    }
+
+    private fun launchVideoDrainLoop() {
+        val job = scope.launch {
+            val codec = videoEncoder ?: return@launch
+            val bufferInfo = MediaCodec.BufferInfo()
+            var configSent = false
+            var basePtsUs = -1L
+
+            while (isActive && isStreaming.get()) {
+                val outIndex = try {
+                    codec.dequeueOutputBuffer(bufferInfo, 20_000L)
+                } catch (_: Exception) {
+                    break
+                }
+                when {
+                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val format = codec.outputFormat
+                        val spsBuf = format.getByteBuffer("csd-0")
+                        val ppsBuf = format.getByteBuffer("csd-1")
+                        if (spsBuf != null && ppsBuf != null) {
+                            val sps = ByteArray(spsBuf.remaining()).also { spsBuf.get(it) }
+                            val pps = ByteArray(ppsBuf.remaining()).also { ppsBuf.get(it) }
+                            runCatching { rtmpPublisher.sendAvcSequenceHeader(sps, pps) }
+                            configSent = true
+                        }
+                    }
+                    outIndex >= 0 -> {
+                        val outBuf = codec.getOutputBuffer(outIndex)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val data = ByteArray(bufferInfo.size)
+                            outBuf.get(data)
+
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (!isConfig && configSent) {
+                                if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
+                                val tsMs = ((bufferInfo.presentationTimeUs - basePtsUs) / 1000L).toInt().coerceAtLeast(0)
+                                val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                                try {
+                                    rtmpPublisher.sendVideoFrame(data, tsMs, isKey)
+                                    framesEncodedWindow.incrementAndGet()
+                                } catch (e: Exception) {
+                                    stopInternal(StreamConnectionState.Error("Conexión perdida con YouTube: ${e.message ?: "error de red"}"))
+                                    break
+                                }
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIndex, false)
+                    }
+                }
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun launchAudioPipeline(preset: EnergyPreset) {
+        val job = scope.launch {
+            val sampleRate = 44100
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioEncoding = AudioFormat.ENCODING_PCM_16BIT
+            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioEncoding)
+            if (minBuf <= 0) return@launch
+
+            val recorder = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelConfig,
+                    audioEncoding,
+                    minBuf * 2,
+                )
+            }.getOrNull() ?: return@launch
+
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                recorder.release()
+                return@launch
+            }
+
+            val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, preset.audioBitrateBps)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+            val aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            aCodec.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            aCodec.start()
+
+            audioRecord = recorder
+            audioEncoder = aCodec
+            recorder.startRecording()
+
+            val pcmChunk = ByteArray(2048)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var basePtsUs = -1L
+            var ascSent = false
+
+            while (isActive && isStreaming.get()) {
+                val read = recorder.read(pcmChunk, 0, pcmChunk.size)
+                if (read > 0) {
+                    if (isMicMuted.get()) {
+                        pcmChunk.fill(0, 0, read)
+                    }
+                    val inIdx = aCodec.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = aCodec.getInputBuffer(inIdx)
+                        inBuf?.clear()
+                        inBuf?.put(pcmChunk, 0, read)
+                        aCodec.queueInputBuffer(inIdx, 0, read, System.nanoTime() / 1000L, 0)
+                    }
+                }
+
+                var outIdx = aCodec.dequeueOutputBuffer(bufferInfo, 0L)
+                while (outIdx >= 0) {
+                    val outBuf = aCodec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        outBuf.position(bufferInfo.offset)
+                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                        val bytes = ByteArray(bufferInfo.size)
+                        outBuf.get(bytes)
+
+                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (isConfig) {
+                            runCatching { rtmpPublisher.sendAacSequenceHeader(bytes) }
+                            ascSent = true
+                        } else if (ascSent) {
+                            if (basePtsUs < 0L) basePtsUs = bufferInfo.presentationTimeUs
+                            val tsMs = ((bufferInfo.presentationTimeUs - basePtsUs) / 1000L).toInt().coerceAtLeast(0)
+                            runCatching { rtmpPublisher.sendAudioFrame(bytes, tsMs) }
+                        }
+                    }
+                    aCodec.releaseOutputBuffer(outIdx, false)
+                    outIdx = aCodec.dequeueOutputBuffer(bufferInfo, 0L)
+                }
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    private fun launchTelemetryLoop() {
+        val job = scope.launch {
+            while (isActive && isStreaming.get()) {
+                delay(1000L)
+                val bytes = rtmpPublisher.consumeBytesSent()
+                val kbps = ((bytes * 8L) / 1000L).toInt()
+                val fps = framesEncodedWindow.getAndSet(0)
+                _connectionState.value = StreamConnectionState.Live(
+                    startedAtMs = streamStartMs,
+                    bitrateKbps = kbps,
+                    fps = fps,
+                    droppedFrames = droppedFramesCount.get(),
+                )
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    private fun stopInternal(nextState: StreamConnectionState) {
+        isStreaming.set(false)
+        streamJobs.forEach { it.cancel() }
+        streamJobs.clear()
+
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
+
+        runCatching { audioEncoder?.stop() }
+        runCatching { audioEncoder?.release() }
+        audioEncoder = null
+
+        runCatching { videoEncoder?.stop() }
+        runCatching { videoEncoder?.release() }
+        videoEncoder = null
+
+        val comp = compositor
+        val renderer = overlayRenderer
+        compositor = null
+        overlayRenderer = null
+        glHandler?.post {
+            runCatching { comp?.release() }
+            runCatching { renderer?.release() }
+            glThread?.quitSafely()
+        }
+        glHandler = null
+        glThread = null
+
+        rtmpPublisher.disconnect()
+        _connectionState.value = nextState
+    }
+
+    fun release() {
+        stopInternal(StreamConnectionState.Idle)
+        surfaceExecutor.shutdownNow()
+    }
+}

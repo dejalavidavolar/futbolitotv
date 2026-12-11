@@ -1,0 +1,6 @@
+{
+  "name": "Sueños TV",
+  "description": "Transmisión en vivo minimalista y eficiente de partidos de fútbol 7 a YouTube con marcador personalizable y superposiciones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
