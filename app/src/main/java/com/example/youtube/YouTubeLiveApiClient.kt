@@ -1,6 +1,6 @@
 package com.example.youtube
 
-import com.example.model.EnergyPreset
+import com.example.model.VideoProfile
 import com.example.model.YouTubePrivacy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -73,7 +73,7 @@ class YouTubeLiveApiClient {
         accessToken: String,
         title: String,
         privacy: YouTubePrivacy,
-        preset: EnergyPreset,
+        profile: VideoProfile,
     ): YouTubeLiveSession = withContext(Dispatchers.IO) {
         val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -113,8 +113,9 @@ class YouTubeLiveApiClient {
         )
         val broadcastId = broadcastResp.getString("id")
 
-        // 2. Create liveStream matching selected resolution & fps
-        val resolutionTag = if (preset == EnergyPreset.FULL_HD) "1080p" else "720p"
+        // 2. Create liveStream matching selected resolution (720p/1080p) & fps (30fps/60fps)
+        val resolutionTag = "${profile.height}p"
+        val frameRateTag = "${profile.fps}fps"
         val streamPayload = JSONObject().apply {
             put(
                 "snippet",
@@ -125,7 +126,7 @@ class YouTubeLiveApiClient {
             put(
                 "cdn",
                 JSONObject().apply {
-                    put("frameRate", "30fps")
+                    put("frameRate", frameRateTag)
                     put("ingestionType", "rtmp")
                     put("resolution", resolutionTag)
                 },

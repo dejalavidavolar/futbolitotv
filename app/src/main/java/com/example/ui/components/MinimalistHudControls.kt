@@ -591,6 +591,7 @@ private fun GoLiveButton(
 
 /**
  * AMOLED Black-Out Battery Saver overlay while live streaming.
+ * Exits immediately on a single tap anywhere on screen.
  */
 @Composable
 fun EcoScreenBlackoutOverlay(
@@ -606,8 +607,7 @@ fun EcoScreenBlackoutOverlay(
             .testTag("eco_blackout_overlay")
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onDoubleTap = { onUnlock() },
-                    onLongPress = { onUnlock() },
+                    onTap = { onUnlock() },
                 )
             },
     ) {
@@ -642,13 +642,6 @@ fun EcoScreenBlackoutOverlay(
                 fontFamily = TelemetryMonoFont,
                 fontSize = 20.sp,
                 color = Color.White.copy(alpha = 0.55f),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = stringResource(R.string.eco_mode_unlock),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.35f),
             )
         }
     }

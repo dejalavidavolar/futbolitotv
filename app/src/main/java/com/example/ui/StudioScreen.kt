@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,10 +64,14 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SoftSilver
 import com.example.viewmodel.StudioViewModel
+import com.example.youtube.NativeYouTubeTokenResult
+import com.example.youtube.YouTubeAccountAuthHelper
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.launch
 
 @Composable
 fun StudioScreen(
@@ -75,6 +80,7 @@ fun StudioScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
 
     var pendingAccountEmail by remember { mutableStateOf<String?>(null) }
 
@@ -100,28 +106,132 @@ fun StudioScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    // Native Google Identity consent launcher for YouTube OAuth scope
-    val youtubeConsentLauncher = rememberLauncherForActivityResult(
+    // Fallback Identity AuthorizationClient consent launcher (inspects ApiException even if canceled)
+    val identityConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
         val email = pendingAccountEmail ?: "Cuenta Google"
-        if (result.resultCode == Activity.RESULT_OK && activity != null) {
-            try {
-                val authResult = Identity.getAuthorizationClient(activity)
-                    .getAuthorizationResultFromIntent(result.data)
-                val token = authResult.accessToken
-                if (!token.isNullOrBlank()) {
-                    viewModel.onYouTubeAuthorized(email, token)
+        if (activity == null) {
+            viewModel.onYouTubeAuthFailed("No se pudo completar la autorización de YouTube.")
+            return@rememberLauncherForActivityResult
+        }
+        try {
+            val authResult = Identity.getAuthorizationClient(activity)
+                .getAuthorizationResultFromIntent(result.data)
+            val token = authResult.accessToken
+            if (result.resultCode == Activity.RESULT_OK && !token.isNullOrBlank()) {
+                viewModel.onYouTubeAuthorized(email, token)
+            } else {
+                viewModel.onYouTubeAuthFailed(
+                    YouTubeAccountAuthHelper.buildSignatureAwareError(
+                        context = context,
+                        email = email,
+                        detail = if (result.resultCode == Activity.RESULT_CANCELED) "cancelada por el usuario o firma no autorizada" else null,
+                        likelyUnregistered = result.resultCode == Activity.RESULT_CANCELED,
+                    ),
+                )
+            }
+        } catch (e: ApiException) {
+            val unregistered = e.statusCode == CommonStatusCodes.DEVELOPER_ERROR ||
+                e.statusCode == CommonStatusCodes.CANCELED
+            viewModel.onYouTubeAuthFailed(
+                YouTubeAccountAuthHelper.buildSignatureAwareError(
+                    context = context,
+                    email = email,
+                    detail = "código ${e.statusCode}",
+                    likelyUnregistered = unregistered,
+                ),
+            )
+        } catch (e: Exception) {
+            viewModel.onYouTubeAuthFailed(
+                YouTubeAccountAuthHelper.buildSignatureAwareError(
+                    context = context,
+                    email = email,
+                    detail = e.message,
+                    likelyUnregistered = false,
+                ),
+            )
+        }
+    }
+
+    fun launchIdentityClientFallback(email: String) {
+        val hostActivity = activity ?: return
+        val request = AuthorizationRequest.builder()
+            .setAccount(Account(email, "com.google"))
+            .setRequestedScopes(listOf(Scope(YouTubeAccountAuthHelper.YOUTUBE_SCOPE_URI)))
+            .build()
+
+        Identity.getAuthorizationClient(hostActivity)
+            .authorize(request)
+            .addOnSuccessListener { authResult ->
+                val pendingIntent = authResult.pendingIntent
+                if (authResult.hasResolution() && pendingIntent != null) {
+                    identityConsentLauncher.launch(
+                        IntentSenderRequest.Builder(pendingIntent.intentSender).build(),
+                    )
+                } else if (!authResult.accessToken.isNullOrBlank()) {
+                    viewModel.onYouTubeAuthorized(email, authResult.accessToken!!)
                 } else {
-                    viewModel.onYouTubeAuthFailed("No se recibió autorización de YouTube para $email.")
+                    viewModel.onYouTubeAuthFailed("No se obtuvo token de acceso para $email.")
                 }
-            } catch (e: ApiException) {
-                viewModel.onYouTubeAuthFailed("No se pudo autorizar YouTube (código ${e.statusCode}). Puedes usar tu clave RTMP manual abajo.")
-            } catch (e: Exception) {
-                viewModel.onYouTubeAuthFailed(e.message ?: "Error al autorizar YouTube.")
+            }
+            .addOnFailureListener { e ->
+                val code = (e as? ApiException)?.statusCode
+                val unregistered = code == CommonStatusCodes.DEVELOPER_ERROR
+                viewModel.onYouTubeAuthFailed(
+                    YouTubeAccountAuthHelper.buildSignatureAwareError(
+                        context = context,
+                        email = email,
+                        detail = code?.let { "código $it" } ?: e.message,
+                        likelyUnregistered = unregistered,
+                    ),
+                )
+            }
+    }
+
+    // Native GoogleAuthUtil UserRecoverableAuthException consent launcher
+    val googleAuthConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val email = pendingAccountEmail ?: return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                when (val tokenRes = YouTubeAccountAuthHelper.requestAccessToken(context, email)) {
+                    is NativeYouTubeTokenResult.Success -> viewModel.onYouTubeAuthorized(email, tokenRes.accessToken)
+                    is NativeYouTubeTokenResult.NeedsConsent -> launchIdentityClientFallback(email)
+                    is NativeYouTubeTokenResult.Error -> viewModel.onYouTubeAuthFailed(tokenRes.message)
+                }
             }
         } else {
-            viewModel.onYouTubeAuthFailed("Autorización de YouTube cancelada.")
+            // Try Identity AuthorizationClient once in case OEM Play Services prefers it
+            launchIdentityClientFallback(email)
+        }
+    }
+
+    fun authorizeSelectedGoogleAccount(email: String) {
+        pendingAccountEmail = email
+        viewModel.onYouTubeAccountConnecting(email)
+        scope.launch {
+            when (val res = YouTubeAccountAuthHelper.requestAccessToken(context, email)) {
+                is NativeYouTubeTokenResult.Success -> {
+                    viewModel.onYouTubeAuthorized(email, res.accessToken)
+                }
+                is NativeYouTubeTokenResult.NeedsConsent -> {
+                    runCatching {
+                        googleAuthConsentLauncher.launch(res.consentIntent)
+                    }.onFailure {
+                        launchIdentityClientFallback(email)
+                    }
+                }
+                is NativeYouTubeTokenResult.Error -> {
+                    if (res.isUnregisteredSignature) {
+                        // Also probe AuthorizationClient in case Play Services allows it; otherwise report clear SHA-1
+                        launchIdentityClientFallback(email)
+                    } else {
+                        viewModel.onYouTubeAuthFailed(res.message)
+                    }
+                }
+            }
         }
     }
 
@@ -130,40 +240,8 @@ fun StudioScreen(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank() && activity != null) {
-            pendingAccountEmail = email
-            viewModel.onYouTubeAccountConnecting(email)
-
-            val request = AuthorizationRequest.builder()
-                .setAccount(Account(email, "com.google"))
-                .setRequestedScopes(
-                    listOf(
-                        Scope("https://www.googleapis.com/auth/youtube"),
-                        Scope("https://www.googleapis.com/auth/userinfo.email"),
-                    ),
-                )
-                .build()
-
-            Identity.getAuthorizationClient(activity)
-                .authorize(request)
-                .addOnSuccessListener { authResult ->
-                    val pendingIntent = authResult.pendingIntent
-                    if (authResult.hasResolution() && pendingIntent != null) {
-                        youtubeConsentLauncher.launch(
-                            IntentSenderRequest.Builder(pendingIntent.intentSender).build(),
-                        )
-                    } else if (!authResult.accessToken.isNullOrBlank()) {
-                        viewModel.onYouTubeAuthorized(email, authResult.accessToken!!)
-                    } else {
-                        viewModel.onYouTubeAuthFailed("No se obtuvo token de acceso para $email.")
-                    }
-                }
-                .addOnFailureListener { e ->
-                    val codeNote = if (e is ApiException) " (código ${e.statusCode})" else ""
-                    viewModel.onYouTubeAuthFailed(
-                        "No se pudo conectar $email con YouTube$codeNote. Verifica Google Play Services o usa la clave RTMP manual abajo.",
-                    )
-                }
+        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank()) {
+            authorizeSelectedGoogleAccount(email)
         } else {
             viewModel.onYouTubeAuthFailed("No se seleccionó ninguna cuenta de Google.")
         }
@@ -231,17 +309,18 @@ fun StudioScreen(
         state.connectionState is StreamConnectionState.Connecting
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom)
+        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + target FPS)
         CameraViewfinder(
             hasCameraPermission = hasCameraPermission,
             zoomRatio = state.zoomRatio,
+            targetFps = state.streamSettings.videoProfile.fps,
             isStreamingActive = isStreamingActive,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
             onTapScreen = { viewModel.toggleHudVisibility() },
             onPinchZoom = { viewModel.setZoomRatio(it) },
         )
 
-        // Layer 2: Broadcast TV Overlays (Scoreboard Top-Left + Watermark Top-Right + Centered Goal Banner)
+        // Layer 2: Broadcast TV Overlays (Exact Champions Scoreboard Top-Left + Transparent Icon Watermark Top-Right)
         BroadcastOverlayLayer(
             match = state.match,
             overlay = state.overlay,
@@ -327,7 +406,7 @@ fun StudioScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
-        // Layer 4: AMOLED Eco Screen Black-Out
+        // Layer 4: AMOLED Eco Screen Black-Out (1-tap anywhere to exit)
         if (state.ecoScreenActive) {
             EcoScreenBlackoutOverlay(
                 state = state,
@@ -343,22 +422,22 @@ fun StudioScreen(
             state = state,
             onSelectTab = { viewModel.openSetupSheet(it) },
             onDismiss = { viewModel.closeSetupSheet() },
-            onUpdateTeam = { isHome, name, abbr, color, logoUri, clearLogo ->
-                viewModel.updateTeam(isHome, name, abbr, color, logoUri, clearLogo)
+            onUpdateTeam = { isHome, name, abbr, color, clearLogo ->
+                viewModel.updateTeam(isHome, name, abbr, color, clearLogo)
             },
+            onPickTeamLogo = { isHome, uri -> viewModel.persistPickedTeamLogo(isHome, uri) },
             onResetMatch = { viewModel.resetMatch() },
-            onUpdateStyle = { viewModel.updateScoreboardStyle(it) },
             onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
             onToggleWatermark = { show -> viewModel.updateOverlay { it.copy(showWatermark = show) } },
-            onUpdateWatermarkText = { txt -> viewModel.updateOverlay { it.copy(watermarkText = txt) } },
-            onUpdateWatermarkLogo = { uri -> viewModel.updateOverlay { it.copy(watermarkLogoUri = uri) } },
+            onPickWatermarkLogo = { uri -> viewModel.persistPickedWatermarkLogo(uri) },
+            onClearWatermarkLogo = { viewModel.clearWatermarkLogo() },
             onChooseYouTubeAccount = { launchNativeGoogleAccountPicker() },
             onDisconnectYouTubeAccount = { viewModel.disconnectYouTubeAccount() },
             onUpdateBroadcastTitle = { title -> viewModel.updateStreamSettings { it.copy(broadcastTitle = title) } },
             onSelectBroadcastPrivacy = { privacy -> viewModel.selectBroadcastPrivacy(privacy) },
             onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
             onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
-            onSelectEnergyPreset = { viewModel.selectEnergyPreset(it) },
+            onSelectVideoProfile = { viewModel.selectVideoProfile(it) },
             onToggleAutoHideHud = { auto -> viewModel.updateStreamSettings { it.copy(autoHideHud = auto) } },
             onStartBroadcast = { viewModel.toggleBroadcast() },
         )

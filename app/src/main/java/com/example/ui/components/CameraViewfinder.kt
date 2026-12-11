@@ -1,7 +1,12 @@
 package com.example.ui.components
 
+import android.hardware.camera2.CaptureRequest
 import android.util.Log
+import android.util.Range
 import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
@@ -38,12 +43,15 @@ import com.example.R
 
 /**
  * Full-bleed hardware CameraX viewfinder locked to the main rear camera,
- * using PERFORMANCE SurfaceView mode for battery efficiency and smooth interpolated zoom transitions.
+ * using PERFORMANCE SurfaceView mode for battery efficiency, smooth interpolated zoom,
+ * and 30fps/60fps target frame-rate capture support.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun CameraViewfinder(
     hasCameraPermission: Boolean,
     zoomRatio: Float,
+    targetFps: Int,
     isStreamingActive: Boolean,
     encoderSurfaceProvider: Preview.SurfaceProvider,
     onTapScreen: () -> Unit,
@@ -109,7 +117,7 @@ fun CameraViewfinder(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            DisposableEffect(lifecycleOwner, isStreamingActive) {
+            DisposableEffect(lifecycleOwner, isStreamingActive, targetFps) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
                 var provider: ProcessCameraProvider? = null
@@ -128,13 +136,26 @@ fun CameraViewfinder(
                             return@addListener
                         }
 
-                        val displayPreview = Preview.Builder().build().apply {
+                        val fpsRange = if (targetFps >= 60) Range(30, 60) else Range(30, 30)
+                        val displayBuilder = Preview.Builder().also { builder ->
+                            runCatching {
+                                Camera2Interop.Extender(builder)
+                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                            }
+                        }
+                        val displayPreview = displayBuilder.build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
 
                         provider?.unbindAll()
                         boundCamera = if (isStreamingActive) {
-                            val encoderPreview = Preview.Builder().build().apply {
+                            val encoderBuilder = Preview.Builder().also { builder ->
+                                runCatching {
+                                    Camera2Interop.Extender(builder)
+                                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                                }
+                            }
+                            val encoderPreview = encoderBuilder.build().apply {
                                 surfaceProvider = encoderSurfaceProvider
                             }
                             provider?.bindToLifecycle(

@@ -13,8 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,12 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.RestartAlt
@@ -79,12 +77,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.model.EnergyPreset
-import com.example.model.ScoreboardStyle
 import com.example.model.SetupTab
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
 import com.example.model.TeamInfo
+import com.example.model.VideoProfile
 import com.example.model.YouTubePrivacy
 import com.example.ui.theme.JerseySwatches
 import com.example.ui.theme.LiveCrimson
@@ -105,8 +102,8 @@ private enum class ImagePickTarget {
 /**
  * Clean 4-tab unified Setup Sheet:
  * 1. Partido (Rival + Reiniciar partido)
- * 2. Gráficos (6 TV scoreboard styles + Marca de canal)
- * 3. YouTube & Eco (Native Google account picker + YouTube Live + Energy presets)
+ * 2. Gráficos (Champions League scoreboard preview + Icon-only transparent watermark)
+ * 3. YouTube & Eco (Native Google account picker + YouTube Live + 4 Video Profiles)
  * 4. Mi equipo (Persistent Home team configuration)
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,20 +113,20 @@ fun SetupModalSheet(
     state: StudioUiState,
     onSelectTab: (SetupTab) -> Unit,
     onDismiss: () -> Unit,
-    onUpdateTeam: (isHome: Boolean, name: String?, abbr: String?, color: Long?, logoUri: String?, clearLogo: Boolean) -> Unit,
+    onUpdateTeam: (isHome: Boolean, name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
+    onPickTeamLogo: (isHome: Boolean, sourceUri: Uri) -> Unit,
     onResetMatch: () -> Unit,
-    onUpdateStyle: (ScoreboardStyle) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
-    onUpdateWatermarkText: (String) -> Unit,
-    onUpdateWatermarkLogo: (String?) -> Unit,
+    onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
+    onClearWatermarkLogo: () -> Unit,
     onChooseYouTubeAccount: () -> Unit,
     onDisconnectYouTubeAccount: () -> Unit,
     onUpdateBroadcastTitle: (String) -> Unit,
     onSelectBroadcastPrivacy: (YouTubePrivacy) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
-    onSelectEnergyPreset: (EnergyPreset) -> Unit,
+    onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
@@ -141,9 +138,9 @@ fun SetupModalSheet(
     ) { uri: Uri? ->
         if (uri != null) {
             when (pickTarget) {
-                ImagePickTarget.HOME_LOGO -> onUpdateTeam(true, null, null, null, uri.toString(), false)
-                ImagePickTarget.AWAY_LOGO -> onUpdateTeam(false, null, null, null, uri.toString(), false)
-                ImagePickTarget.WATERMARK_LOGO -> onUpdateWatermarkLogo(uri.toString())
+                ImagePickTarget.HOME_LOGO -> onPickTeamLogo(true, uri)
+                ImagePickTarget.AWAY_LOGO -> onPickTeamLogo(false, uri)
+                ImagePickTarget.WATERMARK_LOGO -> onPickWatermarkLogo(uri)
                 null -> Unit
             }
         }
@@ -250,20 +247,18 @@ fun SetupModalSheet(
                 when (activeTab) {
                     SetupTab.MATCH -> RivalMatchTab(
                         state = state,
-                        onUpdateRival = { name, abbr, color, logo, clear ->
-                            onUpdateTeam(false, name, abbr, color, logo, clear)
+                        onUpdateRival = { name, abbr, color, clear ->
+                            onUpdateTeam(false, name, abbr, color, clear)
                         },
                         onPickRivalLogo = { launchPhotoPicker(ImagePickTarget.AWAY_LOGO) },
                         onResetMatch = onResetMatch,
                     )
                     SetupTab.GRAPHICS -> GraphicsSetupTab(
                         state = state,
-                        onUpdateStyle = onUpdateStyle,
                         onToggleShowScoreboard = onToggleShowScoreboard,
                         onToggleWatermark = onToggleWatermark,
-                        onUpdateWatermarkText = onUpdateWatermarkText,
                         onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
-                        onClearWatermarkLogo = { onUpdateWatermarkLogo(null) },
+                        onClearWatermarkLogo = onClearWatermarkLogo,
                     )
                     SetupTab.YOUTUBE_ECO -> YoutubeEcoSetupTab(
                         state = state,
@@ -273,7 +268,7 @@ fun SetupModalSheet(
                         onSelectBroadcastPrivacy = onSelectBroadcastPrivacy,
                         onUpdateRtmpUrl = onUpdateRtmpUrl,
                         onUpdateStreamKey = onUpdateStreamKey,
-                        onSelectEnergyPreset = onSelectEnergyPreset,
+                        onSelectVideoProfile = onSelectVideoProfile,
                         onToggleAutoHideHud = onToggleAutoHideHud,
                         onStartBroadcast = {
                             onDismiss()
@@ -282,8 +277,8 @@ fun SetupModalSheet(
                     )
                     SetupTab.MY_TEAM -> MyTeamTab(
                         homeTeam = state.match.home,
-                        onUpdateHome = { name, abbr, color, logo, clear ->
-                            onUpdateTeam(true, name, abbr, color, logo, clear)
+                        onUpdateHome = { name, abbr, color, clear ->
+                            onUpdateTeam(true, name, abbr, color, clear)
                         },
                         onPickHomeLogo = { launchPhotoPicker(ImagePickTarget.HOME_LOGO) },
                     )
@@ -327,7 +322,7 @@ private fun SetupTabPill(
 @Composable
 private fun RivalMatchTab(
     state: StudioUiState,
-    onUpdateRival: (name: String?, abbr: String?, color: Long?, logoUri: String?, clearLogo: Boolean) -> Unit,
+    onUpdateRival: (name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
     onPickRivalLogo: () -> Unit,
     onResetMatch: () -> Unit,
 ) {
@@ -336,11 +331,11 @@ private fun RivalMatchTab(
     TeamEditorCard(
         label = stringResource(R.string.label_away_team),
         team = state.match.away,
-        onNameChange = { onUpdateRival(it, null, null, null, false) },
-        onAbbrChange = { onUpdateRival(null, it, null, null, false) },
-        onColorSelect = { onUpdateRival(null, null, it, null, false) },
+        onNameChange = { onUpdateRival(it, null, null, false) },
+        onAbbrChange = { onUpdateRival(null, it, null, false) },
+        onColorSelect = { onUpdateRival(null, null, it, false) },
         onPickLogo = onPickRivalLogo,
-        onClearLogo = { onUpdateRival(null, null, null, null, true) },
+        onClearLogo = { onUpdateRival(null, null, null, true) },
     )
 
     OutlinedButton(
@@ -358,7 +353,7 @@ private fun RivalMatchTab(
 @Composable
 private fun MyTeamTab(
     homeTeam: TeamInfo,
-    onUpdateHome: (name: String?, abbr: String?, color: Long?, logoUri: String?, clearLogo: Boolean) -> Unit,
+    onUpdateHome: (name: String?, abbr: String?, color: Long?, clearLogo: Boolean) -> Unit,
     onPickHomeLogo: () -> Unit,
 ) {
     SectionTitle(stringResource(R.string.section_my_team))
@@ -371,11 +366,11 @@ private fun MyTeamTab(
     TeamEditorCard(
         label = stringResource(R.string.label_home_team),
         team = homeTeam,
-        onNameChange = { onUpdateHome(it, null, null, null, false) },
-        onAbbrChange = { onUpdateHome(null, it, null, null, false) },
-        onColorSelect = { onUpdateHome(null, null, it, null, false) },
+        onNameChange = { onUpdateHome(it, null, null, false) },
+        onAbbrChange = { onUpdateHome(null, it, null, false) },
+        onColorSelect = { onUpdateHome(null, null, it, false) },
         onPickLogo = onPickHomeLogo,
-        onClearLogo = { onUpdateHome(null, null, null, null, true) },
+        onClearLogo = { onUpdateHome(null, null, null, true) },
     )
 }
 
@@ -462,8 +457,16 @@ private fun TeamEditorCard(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (!team.logoUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = team.logoUri,
+                        contentDescription = team.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
                 OutlinedButton(
                     onClick = onPickLogo,
                     border = BorderStroke(1.dp, SlateOutline),
@@ -471,7 +474,7 @@ private fun TeamEditorCard(
                 ) {
                     Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (team.logoUri == null) "Escudo (opcional)" else "Cambiar escudo")
+                    Text(if (team.logoUri == null) "Elegir emblema" else "Cambiar emblema")
                 }
                 if (team.logoUri != null) {
                     OutlinedButton(
@@ -488,119 +491,90 @@ private fun TeamEditorCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GraphicsSetupTab(
     state: StudioUiState,
-    onUpdateStyle: (ScoreboardStyle) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
     onToggleWatermark: (Boolean) -> Unit,
-    onUpdateWatermarkText: (String) -> Unit,
     onPickWatermarkLogo: () -> Unit,
     onClearWatermarkLogo: () -> Unit,
 ) {
-    // Live preview of the selected TV scoreboard style
+    // Live preview of the exact Champions League scoreboard
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = ObsidianBlack,
+        color = Color(0xFF020056),
         border = BorderStroke(1.dp, SlateOutline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 20.dp, horizontal = 14.dp),
         ) {
-            ScoreboardGraphic(
-                match = state.match,
-                style = state.overlay.style,
-            )
+            ChampionsScoreboardGraphic(match = state.match)
         }
     }
 
     ToggleRow(
-        title = "Mostrar marcador en vivo",
+        title = stringResource(R.string.label_show_scoreboard),
         checked = state.overlay.showScoreboard,
         onCheckedChange = onToggleShowScoreboard,
     )
 
-    SectionTitle(stringResource(R.string.section_scoreboard_style))
-
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        val styleItems = listOf(
-            Triple(ScoreboardStyle.TNT_SPORTS, stringResource(R.string.style_tnt), Color(0xFF00D4FF)),
-            Triple(ScoreboardStyle.ESPN, stringResource(R.string.style_espn), Color(0xFFD61920)),
-            Triple(ScoreboardStyle.FOX_SPORTS, stringResource(R.string.style_fox), Color(0xFFFFB703)),
-            Triple(ScoreboardStyle.LALIGA, stringResource(R.string.style_laliga), Color(0xFFFF4B44)),
-            Triple(ScoreboardStyle.PREMIER_LEAGUE, stringResource(R.string.style_premier), Color(0xFF00FF85)),
-            Triple(ScoreboardStyle.SERIE_A, stringResource(R.string.style_calcio), Color(0xFF0052CC)),
-        )
-        styleItems.forEach { (style, label, accent) ->
-            val selected = state.overlay.style == style
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) accent.copy(alpha = 0.20f) else ObsidianContainer,
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) accent else SlateOutline,
-                ),
-                modifier = Modifier
-                    .testTag("style_${style.name.lowercase()}")
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onUpdateStyle(style) },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(accent),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) Color.White else SoftSilver,
-                    )
-                }
-            }
-        }
-    }
-
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_overlays))
 
-    Surface(shape = RoundedCornerShape(16.dp), color = ObsidianContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+    // Transparent Icon-Only Channel Watermark (no text field, no background pill)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
             ToggleRow(
                 title = stringResource(R.string.label_watermark),
                 checked = state.overlay.showWatermark,
                 onCheckedChange = onToggleWatermark,
             )
             if (state.overlay.showWatermark) {
-                OutlinedTextField(
-                    value = state.overlay.watermarkText,
-                    onValueChange = onUpdateWatermarkText,
-                    label = { Text(stringResource(R.string.label_watermark_text)) },
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPickWatermarkLogo, border = BorderStroke(1.dp, SlateOutline)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!state.overlay.watermarkLogoUri.isNullOrBlank()) {
+                        AsyncImage(
+                            model = state.overlay.watermarkLogoUri,
+                            contentDescription = stringResource(R.string.label_watermark),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onPickWatermarkLogo,
+                        border = BorderStroke(1.dp, SlateOutline),
+                        modifier = Modifier.height(42.dp).testTag("pick_watermark_icon_button"),
+                    ) {
                         Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (state.overlay.watermarkLogoUri == null) "Logo del canal" else "Cambiar logo")
+                        Text(
+                            if (state.overlay.watermarkLogoUri == null) {
+                                stringResource(R.string.action_pick_watermark_icon)
+                            } else {
+                                stringResource(R.string.action_change_watermark_icon)
+                            },
+                        )
                     }
                     if (state.overlay.watermarkLogoUri != null) {
-                        OutlinedButton(onClick = onClearWatermarkLogo, border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.4f))) {
-                            Text(stringResource(R.string.action_remove_logo), color = LiveCrimson)
+                        OutlinedButton(
+                            onClick = onClearWatermarkLogo,
+                            border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.4f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
+                            modifier = Modifier.height(42.dp),
+                        ) {
+                            Text(stringResource(R.string.action_remove_logo))
                         }
                     }
                 }
@@ -618,7 +592,7 @@ private fun YoutubeEcoSetupTab(
     onSelectBroadcastPrivacy: (YouTubePrivacy) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
-    onSelectEnergyPreset: (EnergyPreset) -> Unit,
+    onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
@@ -872,33 +846,46 @@ private fun YoutubeEcoSetupTab(
     }
 
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-    SectionTitle(stringResource(R.string.section_energy_profile))
+    SectionTitle(stringResource(R.string.section_video_profile))
 
+    // 4 explicit video profiles: 720p 30fps, 720p 60fps, 1080p 30fps, 1080p 60fps
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        EnergyPresetCard(
-            title = stringResource(R.string.preset_eco_title),
-            subtitle = stringResource(R.string.preset_eco_desc),
-            selected = state.streamSettings.energyPreset == EnergyPreset.ECO,
-            recommended = true,
-            tag = "preset_eco",
-            onClick = { onSelectEnergyPreset(EnergyPreset.ECO) },
-        )
-        EnergyPresetCard(
-            title = stringResource(R.string.preset_balanced_title),
-            subtitle = stringResource(R.string.preset_balanced_desc),
-            selected = state.streamSettings.energyPreset == EnergyPreset.BALANCED,
-            recommended = false,
-            tag = "preset_balanced",
-            onClick = { onSelectEnergyPreset(EnergyPreset.BALANCED) },
-        )
-        EnergyPresetCard(
-            title = stringResource(R.string.preset_hd_title),
-            subtitle = stringResource(R.string.preset_hd_desc),
-            selected = state.streamSettings.energyPreset == EnergyPreset.FULL_HD,
-            recommended = false,
-            tag = "preset_hd",
-            onClick = { onSelectEnergyPreset(EnergyPreset.FULL_HD) },
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            VideoProfileCard(
+                title = stringResource(R.string.profile_720_30_title),
+                subtitle = stringResource(R.string.profile_720_30_desc),
+                selected = state.streamSettings.videoProfile == VideoProfile.HD_720_30,
+                tag = "profile_720_30",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.HD_720_30) },
+            )
+            VideoProfileCard(
+                title = stringResource(R.string.profile_720_60_title),
+                subtitle = stringResource(R.string.profile_720_60_desc),
+                selected = state.streamSettings.videoProfile == VideoProfile.HD_720_60,
+                tag = "profile_720_60",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.HD_720_60) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            VideoProfileCard(
+                title = stringResource(R.string.profile_1080_30_title),
+                subtitle = stringResource(R.string.profile_1080_30_desc),
+                selected = state.streamSettings.videoProfile == VideoProfile.FHD_1080_30,
+                tag = "profile_1080_30",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_30) },
+            )
+            VideoProfileCard(
+                title = stringResource(R.string.profile_1080_60_title),
+                subtitle = stringResource(R.string.profile_1080_60_desc),
+                selected = state.streamSettings.videoProfile == VideoProfile.FHD_1080_60,
+                tag = "profile_1080_60",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_60) },
+            )
+        }
     }
 
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
@@ -912,12 +899,12 @@ private fun YoutubeEcoSetupTab(
 }
 
 @Composable
-private fun EnergyPresetCard(
+private fun VideoProfileCard(
     title: String,
     subtitle: String,
     selected: Boolean,
-    recommended: Boolean,
     tag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -927,33 +914,35 @@ private fun EnergyPresetCard(
             width = if (selected) 1.5.dp else 1.dp,
             color = if (selected) PitchEmerald else SlateOutline,
         ),
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .testTag(tag)
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
         ) {
             Icon(
-                imageVector = Icons.Filled.BatterySaver,
+                imageVector = Icons.Filled.HighQuality,
                 contentDescription = null,
-                tint = if (selected || recommended) PitchEmerald else SoftSilver,
-                modifier = Modifier.size(22.dp),
+                tint = if (selected) PitchEmerald else SoftSilver,
+                modifier = Modifier.size(20.dp),
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     color = if (selected) PitchEmerald else Color.White,
+                    maxLines = 1,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = SoftSilver,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (selected) {
@@ -961,7 +950,7 @@ private fun EnergyPresetCard(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
                     tint = PitchEmerald,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

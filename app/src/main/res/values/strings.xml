@@ -22,10 +22,9 @@
     <!-- HUD hints & Eco mode -->
     <string name="hint_tap_for_controls">Toca la pantalla para mostrar controles</string>
     <string name="eco_mode_title">Modo Pantalla Eco</string>
-    <string name="eco_mode_unlock">Toca dos veces o mantén presionado para volver</string>
 
     <!-- Goal alert -->
-    <string name="banner_goal_title">¡GOOOOL!</string>
+    <string name="banner_goal_title">¡GOOOL!</string>
 
     <!-- Setup tabs (4 clean tabs) -->
     <string name="tab_match">Partido</string>
@@ -43,18 +42,13 @@
     <string name="label_team_abbr">Sigla (3 letras)</string>
 
     <!-- Graphics settings -->
-    <string name="section_scoreboard_style">Estilo de marcador TV</string>
-    <string name="style_tnt">TNT Sports</string>
-    <string name="style_espn">ESPN</string>
-    <string name="style_fox">Fox Sports</string>
-    <string name="style_laliga">LaLiga</string>
-    <string name="style_premier">Premier League</string>
-    <string name="style_calcio">Calcio (Serie A)</string>
-    <string name="section_overlays">Superposiciones</string>
-    <string name="label_watermark">Marca de canal</string>
-    <string name="label_watermark_text">Texto del canal</string>
+    <string name="label_show_scoreboard">Mostrar marcador en vivo</string>
+    <string name="section_overlays">Marca de canal</string>
+    <string name="label_watermark">Mostrar ícono de canal</string>
+    <string name="action_pick_watermark_icon">Elegir ícono</string>
+    <string name="action_change_watermark_icon">Cambiar ícono</string>
 
-    <!-- YouTube & Eco settings -->
+    <!-- YouTube & Video Profile settings -->
     <string name="section_youtube_native">Cuenta de YouTube</string>
     <string name="action_connect_youtube_account">Elegir cuenta de Google del dispositivo</string>
     <string name="action_change_youtube_account">Cambiar cuenta</string>
@@ -68,13 +62,15 @@
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
     <string name="placeholder_stream_key">xxxx-xxxx-xxxx-xxxx-xxxx</string>
-    <string name="section_energy_profile">Perfil de video y batería</string>
-    <string name="preset_eco_title">Eco · +45% batería</string>
-    <string name="preset_eco_desc">720p · 30 fps · 2.2 Mbps · Ideal partidos largos</string>
-    <string name="preset_balanced_title">Equilibrado</string>
-    <string name="preset_balanced_desc">720p · 30 fps · 3.5 Mbps · Buena nitidez y autonomía</string>
-    <string name="preset_hd_title">Full HD</string>
-    <string name="preset_hd_desc">1080p · 30 fps · 5.0 Mbps · Mejor con batería externa</string>
+    <string name="section_video_profile">Perfil de video</string>
+    <string name="profile_720_30_title">720p · 30fps</string>
+    <string name="profile_720_30_desc">2.5 Mbps · Eco</string>
+    <string name="profile_720_60_title">720p · 60fps</string>
+    <string name="profile_720_60_desc">4.0 Mbps · Fluido</string>
+    <string name="profile_1080_30_title">1080p · 30fps</string>
+    <string name="profile_1080_30_desc">4.5 Mbps · Full HD</string>
+    <string name="profile_1080_60_title">1080p · 60fps</string>
+    <string name="profile_1080_60_desc">6.5 Mbps · Máxima fluidez</string>
     <string name="section_behavior">Interfaz en directo</string>
     <string name="label_auto_hide_hud">Ocultar controles automáticamente al transmitir</string>
 

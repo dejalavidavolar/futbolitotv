@@ -4,20 +4,22 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.LocalMediaStorage
 import com.example.data.StudioPreferencesRepository
-import com.example.model.EnergyPreset
 import com.example.model.GoalBanner
 import com.example.model.OverlayConfig
-import com.example.model.ScoreboardStyle
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
 import com.example.model.StudioUiState
+import com.example.model.VideoProfile
 import com.example.model.YouTubeAccountState
 import com.example.model.YouTubePrivacy
 import com.example.streaming.LiveBroadcastEngine
+import com.example.youtube.YouTubeAccountAuthHelper
 import com.example.youtube.YouTubeLiveApiClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,9 +33,10 @@ import kotlinx.coroutines.launch
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = StudioPreferencesRepository(application)
+    private val appContext: Context = application.applicationContext
+    private val repository = StudioPreferencesRepository(appContext)
     private val youtubeApi = YouTubeLiveApiClient()
-    val broadcastEngine = LiveBroadcastEngine()
+    val broadcastEngine = LiveBroadcastEngine(appContext)
 
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
@@ -63,6 +66,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             pushOverlayToEncoder()
+
+            // Silently restore YouTube access token if user already authorized their device account earlier
+            val savedEmail = saved.savedYoutubeEmail
+            if (!savedEmail.isNullOrBlank()) {
+                val silentToken = YouTubeAccountAuthHelper.trySilentToken(appContext, savedEmail)
+                if (!silentToken.isNullOrBlank()) {
+                    onYouTubeAuthorized(savedEmail, silentToken)
+                }
+            }
         }
 
         viewModelScope.launch {
@@ -211,7 +223,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disconnectYouTubeAccount() {
+        val currentToken = _uiState.value.youtubeAccount.accessToken
         viewModelScope.launch {
+            if (!currentToken.isNullOrBlank()) {
+                YouTubeAccountAuthHelper.clearCachedToken(appContext, currentToken)
+            }
             repository.saveYoutubeAccount(null, null)
             _uiState.update {
                 it.copy(youtubeAccount = YouTubeAccountState())
@@ -284,7 +300,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     accessToken = accessToken,
                     title = title,
                     privacy = state.streamSettings.broadcastPrivacy,
-                    preset = state.streamSettings.energyPreset,
+                    profile = state.streamSettings.videoProfile,
                 )
                 val resolvedSettings = state.streamSettings.copy(
                     rtmpUrl = session.rtmpIngestionUrl,
@@ -325,7 +341,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Match Controls (Auto-centered Goal banner on +1, open-ended ascending clock) ---
+    // --- Match Controls (In-scoreboard Champions Goal Animation on +1, open-ended ascending clock) ---
 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
@@ -345,6 +361,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val match = _uiState.value.match
             val scorer = if (isHome) match.home else match.away
             triggerGoalBanner(
+                isHome = isHome,
                 teamName = scorer.name,
                 teamAbbr = scorer.abbreviation,
                 teamLogoUri = scorer.logoUri,
@@ -357,15 +374,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun triggerGoalBanner(
+        isHome: Boolean,
         teamName: String,
         teamAbbr: String,
         teamLogoUri: String?,
         scoreLine: String,
         accentColorArgb: Long,
-        durationMs: Long = 4_500L,
+        durationMs: Long = 4_250L,
     ) {
         val banner = GoalBanner(
             id = ++bannerIdCounter,
+            isHome = isHome,
             teamName = teamName,
             teamAbbr = teamAbbr,
             teamLogoUri = teamLogoUri,
@@ -431,14 +450,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
-    // --- Team & Overlay & Stream Updates ---
+    // --- Team, Persistent Media & Overlay Updates ---
 
     fun updateTeam(
         isHome: Boolean,
         name: String? = null,
         abbreviation: String? = null,
         colorArgb: Long? = null,
-        logoUri: String? = null,
         clearLogo: Boolean = false,
     ) {
         _uiState.update { state ->
@@ -447,12 +465,54 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 name = name ?: cur.name,
                 abbreviation = (abbreviation ?: cur.abbreviation).uppercase().take(3),
                 colorArgb = colorArgb ?: cur.colorArgb,
-                logoUri = if (clearLogo) null else (logoUri ?: cur.logoUri),
+                logoUri = if (clearLogo) null else cur.logoUri,
             )
             val newMatch = if (isHome) state.match.copy(home = updated) else state.match.copy(away = updated)
             state.copy(match = newMatch)
         }
-        viewModelScope.launch { repository.saveMatchConfig(_uiState.value.match) }
+        viewModelScope.launch {
+            if (clearLogo) {
+                LocalMediaStorage.deleteSlotImages(appContext, if (isHome) "home_logo" else "away_logo")
+            }
+            repository.saveMatchConfig(_uiState.value.match)
+        }
+        pushOverlayToEncoder()
+    }
+
+    fun persistPickedTeamLogo(isHome: Boolean, sourceUri: Uri) {
+        viewModelScope.launch {
+            val slot = if (isHome) "home_logo" else "away_logo"
+            val persistedUri = LocalMediaStorage.persistPickedImage(appContext, sourceUri, slot) ?: return@launch
+            _uiState.update { state ->
+                val cur = if (isHome) state.match.home else state.match.away
+                val updated = cur.copy(logoUri = persistedUri)
+                val newMatch = if (isHome) state.match.copy(home = updated) else state.match.copy(away = updated)
+                state.copy(match = newMatch)
+            }
+            repository.saveMatchConfig(_uiState.value.match)
+            pushOverlayToEncoder()
+        }
+    }
+
+    fun persistPickedWatermarkLogo(sourceUri: Uri) {
+        viewModelScope.launch {
+            val persistedUri = LocalMediaStorage.persistPickedImage(appContext, sourceUri, "watermark_logo") ?: return@launch
+            _uiState.update { state ->
+                state.copy(overlay = state.overlay.copy(watermarkLogoUri = persistedUri, showWatermark = true))
+            }
+            repository.saveOverlayConfig(_uiState.value.overlay)
+            pushOverlayToEncoder()
+        }
+    }
+
+    fun clearWatermarkLogo() {
+        _uiState.update { state ->
+            state.copy(overlay = state.overlay.copy(watermarkLogoUri = null))
+        }
+        viewModelScope.launch {
+            LocalMediaStorage.deleteSlotImages(appContext, "watermark_logo")
+            repository.saveOverlayConfig(_uiState.value.overlay)
+        }
         pushOverlayToEncoder()
     }
 
@@ -462,14 +522,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
-    fun updateScoreboardStyle(style: ScoreboardStyle) = updateOverlay { it.copy(style = style) }
-
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {
         _uiState.update { state -> state.copy(streamSettings = transform(state.streamSettings)) }
         viewModelScope.launch { repository.saveStreamSettings(_uiState.value.streamSettings) }
     }
 
-    fun selectEnergyPreset(preset: EnergyPreset) = updateStreamSettings { it.copy(energyPreset = preset) }
+    fun selectVideoProfile(profile: VideoProfile) = updateStreamSettings { it.copy(videoProfile = profile) }
     fun selectBroadcastPrivacy(privacy: YouTubePrivacy) = updateStreamSettings { it.copy(broadcastPrivacy = privacy) }
 
     private fun pushOverlayToEncoder() {
@@ -478,7 +536,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun hasNetworkConnection(): Boolean {
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return true
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false

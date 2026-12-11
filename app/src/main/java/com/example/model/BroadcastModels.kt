@@ -1,40 +1,38 @@
 package com.example.model
 
-enum class ScoreboardStyle(val displayName: String) {
-    TNT_SPORTS("TNT Sports"),
-    ESPN("ESPN"),
-    FOX_SPORTS("Fox Sports"),
-    LALIGA("LaLiga"),
-    PREMIER_LEAGUE("Premier League"),
-    SERIE_A("Calcio"),
-}
-
-enum class EnergyPreset(
+enum class VideoProfile(
     val width: Int,
     val height: Int,
     val fps: Int,
     val videoBitrateBps: Int,
     val audioBitrateBps: Int,
 ) {
-    ECO(
+    HD_720_30(
         width = 1280,
         height = 720,
         fps = 30,
-        videoBitrateBps = 2_200_000,
+        videoBitrateBps = 2_500_000,
         audioBitrateBps = 96_000,
     ),
-    BALANCED(
+    HD_720_60(
         width = 1280,
         height = 720,
-        fps = 30,
-        videoBitrateBps = 3_500_000,
+        fps = 60,
+        videoBitrateBps = 4_000_000,
         audioBitrateBps = 128_000,
     ),
-    FULL_HD(
+    FHD_1080_30(
         width = 1920,
         height = 1080,
         fps = 30,
-        videoBitrateBps = 5_000_000,
+        videoBitrateBps = 4_500_000,
+        audioBitrateBps = 128_000,
+    ),
+    FHD_1080_60(
+        width = 1920,
+        height = 1080,
+        fps = 60,
+        videoBitrateBps = 6_500_000,
         audioBitrateBps = 128_000,
     ),
 }
@@ -47,6 +45,7 @@ enum class YouTubePrivacy(val apiValue: String) {
 
 data class GoalBanner(
     val id: Long,
+    val isHome: Boolean,
     val teamName: String,
     val teamAbbr: String,
     val teamLogoUri: String?,
@@ -66,7 +65,7 @@ data class MatchState(
     val home: TeamInfo = TeamInfo(
         name = "Mi Equipo",
         abbreviation = "LOC",
-        colorArgb = 0xFF00E676L,
+        colorArgb = 0xFFE50914L,
     ),
     val away: TeamInfo = TeamInfo(
         name = "Rival",
@@ -85,10 +84,8 @@ data class MatchState(
 }
 
 data class OverlayConfig(
-    val style: ScoreboardStyle = ScoreboardStyle.TNT_SPORTS,
     val showScoreboard: Boolean = true,
     val showWatermark: Boolean = true,
-    val watermarkText: String = "SUEÑOS TV",
     val watermarkLogoUri: String? = null,
 )
 
@@ -110,7 +107,7 @@ data class StreamSettings(
     val streamKey: String = "",
     val broadcastTitle: String = "",
     val broadcastPrivacy: YouTubePrivacy = YouTubePrivacy.PUBLIC,
-    val energyPreset: EnergyPreset = EnergyPreset.ECO,
+    val videoProfile: VideoProfile = VideoProfile.HD_720_30,
     val autoHideHud: Boolean = true,
 ) {
     val hasManualKey: Boolean

@@ -1,6 +1,7 @@
 package com.example.streaming
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -12,11 +13,11 @@ import android.os.HandlerThread
 import android.view.Surface
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
-import com.example.model.EnergyPreset
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
+import com.example.model.VideoProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +37,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Hardware-accelerated live broadcast engine for YouTube Live (RTMP/RTMPS).
  * Connects CameraX -> OpenGL ES Overlay Compositor -> Hardware H.264 MediaCodec + Hardware AAC MediaCodec -> RtmpPublisher.
  */
-class LiveBroadcastEngine {
+class LiveBroadcastEngine(
+    private val appContext: Context,
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rtmpPublisher = RtmpPublisher()
@@ -101,20 +104,20 @@ class LiveBroadcastEngine {
         }
 
         _connectionState.value = StreamConnectionState.Connecting
-        val preset = settings.energyPreset
+        val profile = settings.videoProfile
 
         val job = scope.launch {
             try {
                 rtmpPublisher.connect(
                     fullUrl = settings.fullEndpoint(),
-                    width = preset.width,
-                    height = preset.height,
-                    fps = preset.fps,
-                    videoBitrateBps = preset.videoBitrateBps,
-                    audioBitrateBps = preset.audioBitrateBps,
+                    width = profile.width,
+                    height = profile.height,
+                    fps = profile.fps,
+                    videoBitrateBps = profile.videoBitrateBps,
+                    audioBitrateBps = profile.audioBitrateBps,
                 )
 
-                setupHardwarePipeline(preset)
+                setupHardwarePipeline(profile)
                 isStreaming.set(true)
                 streamStartMs = System.currentTimeMillis()
                 framesEncodedWindow.set(0)
@@ -122,7 +125,7 @@ class LiveBroadcastEngine {
                 _connectionState.value = StreamConnectionState.Live(startedAtMs = streamStartMs)
 
                 launchVideoDrainLoop()
-                launchAudioPipeline(preset)
+                launchAudioPipeline(profile)
                 launchTelemetryLoop()
             } catch (e: Exception) {
                 val msg = e.message?.takeIf { it.isNotBlank() }
@@ -145,11 +148,11 @@ class LiveBroadcastEngine {
         }
     }
 
-    private fun setupHardwarePipeline(preset: EnergyPreset) {
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, preset.width, preset.height).apply {
+    private fun setupHardwarePipeline(profile: VideoProfile) {
+        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, profile.width, profile.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, preset.videoBitrateBps)
-            setInteger(MediaFormat.KEY_FRAME_RATE, preset.fps)
+            setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
+            setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
@@ -159,7 +162,7 @@ class LiveBroadcastEngine {
         vCodec.start()
         videoEncoder = vCodec
 
-        val renderer = OverlayBitmapRenderer(preset.width, preset.height).apply {
+        val renderer = OverlayBitmapRenderer(appContext, profile.width, profile.height).apply {
             render(currentMatch, currentOverlay)
         }
         overlayRenderer = renderer
@@ -172,12 +175,12 @@ class LiveBroadcastEngine {
 
         val initDone = AtomicBoolean(false)
         var initError: Throwable? = null
-        val frameIntervalNs = 1_000_000_000L / preset.fps.coerceAtLeast(15)
+        val frameIntervalNs = 1_000_000_000L / profile.fps.coerceAtLeast(15)
         var lastFrameNs = 0L
 
         handler.post {
             try {
-                val comp = EglOverlayCompositor(inputSurface, preset.width, preset.height)
+                val comp = EglOverlayCompositor(inputSurface, profile.width, profile.height)
                 comp.init()
                 compositor = comp
 
@@ -277,7 +280,7 @@ class LiveBroadcastEngine {
     }
 
     @SuppressLint("MissingPermission")
-    private fun launchAudioPipeline(preset: EnergyPreset) {
+    private fun launchAudioPipeline(profile: VideoProfile) {
         val job = scope.launch {
             val sampleRate = 44100
             val channelConfig = AudioFormat.CHANNEL_IN_MONO
@@ -302,7 +305,7 @@ class LiveBroadcastEngine {
 
             val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, preset.audioBitrateBps)
+                setInteger(MediaFormat.KEY_BIT_RATE, profile.audioBitrateBps)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
             }
             val aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
