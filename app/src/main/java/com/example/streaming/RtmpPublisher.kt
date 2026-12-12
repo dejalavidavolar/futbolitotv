@@ -67,7 +67,15 @@ class RtmpPublisher {
     fun consumeBytesSent(): Long = bytesSentWindow.getAndSet(0L)
 
     @Throws(IOException::class)
-    fun connect(fullUrl: String, width: Int, height: Int, fps: Int, videoBitrateBps: Int, audioBitrateBps: Int) {
+    fun connect(
+        fullUrl: String,
+        width: Int,
+        height: Int,
+        fps: Int,
+        videoBitrateBps: Int,
+        audioBitrateBps: Int,
+        streamTitle: String = "",
+    ) {
         disconnect()
         val parsed = parseRtmpUrl(fullUrl)
 
@@ -104,7 +112,7 @@ class RtmpPublisher {
         sendPublish(parsed.streamKey)
         drainServerResponses(maxReads = 6, expectedCommand = "onStatus")
 
-        sendMetaData(width, height, fps, videoBitrateBps, audioBitrateBps)
+        sendMetaData(width, height, fps, videoBitrateBps, audioBitrateBps, streamTitle)
         connected.set(true)
     }
 
@@ -271,27 +279,36 @@ class RtmpPublisher {
         writeChunk(CSID_COMMAND, 0, MSG_COMMAND_AMF0, publishStreamId, baos.toByteArray())
     }
 
-    private fun sendMetaData(width: Int, height: Int, fps: Int, videoBitrateBps: Int, audioBitrateBps: Int) {
+    private fun sendMetaData(
+        width: Int,
+        height: Int,
+        fps: Int,
+        videoBitrateBps: Int,
+        audioBitrateBps: Int,
+        streamTitle: String,
+    ) {
         val baos = ByteArrayOutputStream()
         writeAmfString(baos, "@setDataFrame")
         writeAmfString(baos, "onMetaData")
-        writeAmfEcmaArray(
-            baos,
-            linkedMapOf(
-                "duration" to 0.0,
-                "width" to width.toDouble(),
-                "height" to height.toDouble(),
-                "videodatarate" to (videoBitrateBps / 1000.0),
-                "framerate" to fps.toDouble(),
-                "videocodecid" to 7.0,
-                "audiodatarate" to (audioBitrateBps / 1000.0),
-                "audiosamplerate" to 44100.0,
-                "audiosamplesize" to 16.0,
-                "stereo" to true,
-                "audiocodecid" to 10.0,
-                "encoder" to "SuenosTV Android Hardware Encoder",
-            ),
+        val meta = linkedMapOf<String, Any>(
+            "duration" to 0.0,
+            "width" to width.toDouble(),
+            "height" to height.toDouble(),
+            "videodatarate" to (videoBitrateBps / 1000.0),
+            "framerate" to fps.toDouble(),
+            "videocodecid" to 7.0,
+            "audiodatarate" to (audioBitrateBps / 1000.0),
+            "audiosamplerate" to 44100.0,
+            "audiosamplesize" to 16.0,
+            "stereo" to true,
+            "audiocodecid" to 10.0,
+            "encoder" to "SuenosTV Android Hardware Encoder",
         )
+        if (streamTitle.isNotBlank()) {
+            meta["title"] = streamTitle
+            meta["description"] = streamTitle
+        }
+        writeAmfEcmaArray(baos, meta)
         writeChunk(CSID_COMMAND, 0, MSG_DATA_AMF0, publishStreamId, baos.toByteArray())
     }
 

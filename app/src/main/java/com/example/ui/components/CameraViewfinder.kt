@@ -145,7 +145,14 @@ fun CameraViewfinder(
                         }
 
                         val fpsRange = if (videoProfile.fps >= 60) Range(30, 60) else Range(30, 30)
+                        val displayRotation = previewView.display?.rotation
+                            ?.takeIf { it == android.view.Surface.ROTATION_90 || it == android.view.Surface.ROTATION_270 }
+                            ?: android.view.Surface.ROTATION_90
+
                         val profileResolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(
+                                androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY,
+                            )
                             .setResolutionStrategy(
                                 ResolutionStrategy(
                                     Size(videoProfile.width, videoProfile.height),
@@ -155,6 +162,7 @@ fun CameraViewfinder(
                             .build()
 
                         val displayBuilder = Preview.Builder()
+                            .setTargetRotation(displayRotation)
                             .setResolutionSelector(profileResolutionSelector)
                             .also { builder ->
                                 runCatching {
@@ -172,6 +180,7 @@ fun CameraViewfinder(
                                 // Release preview-only replay encoder so live RTMP encoder owns hardware H.264 pipeline
                                 onStopPreviewReplay()
                                 val encoderBuilder = Preview.Builder()
+                                    .setTargetRotation(displayRotation)
                                     .setResolutionSelector(profileResolutionSelector)
                                     .also { builder ->
                                         runCatching {
@@ -193,6 +202,7 @@ fun CameraViewfinder(
                                 // Native HD/FHD hardware H.264 instant replay buffer matching selected VideoProfile
                                 onStartPreviewReplay(videoProfile)
                                 val replayBuilder = Preview.Builder()
+                                    .setTargetRotation(displayRotation)
                                     .setResolutionSelector(profileResolutionSelector)
                                     .also { builder ->
                                         runCatching {

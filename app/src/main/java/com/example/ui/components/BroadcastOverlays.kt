@@ -207,7 +207,7 @@ fun EspnBroadcastWatermark(
 ) {
     val width = height * 4.0f
     Box(modifier = modifier.size(width = width, height = height)) {
-        // Subtle dark contrast shadow so ESPN reads cleanly over bright stadium lights or white kits
+        // Ultra-subtle dark drop shadow so crisp white ESPN reads clearly over bright kits or sky
         Image(
             painter = painterResource(id = R.drawable.ic_espn_logo),
             contentDescription = null,
@@ -216,16 +216,17 @@ fun EspnBroadcastWatermark(
             modifier = Modifier
                 .fillMaxSize()
                 .offset(x = 1.dp, y = 1.dp)
-                .alpha(0.28f),
+                .alpha(0.22f),
         )
-        // Main crisp semi-transparent white broadcast logo
+        // Main crisp pure-white broadcast logo
         Image(
             painter = painterResource(id = R.drawable.ic_espn_logo),
             contentDescription = stringResource(R.string.cd_espn_logo),
             contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(Color.White),
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.70f),
+                .alpha(0.90f),
         )
     }
 }

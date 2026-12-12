@@ -11,20 +11,24 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
+import android.opengl.Matrix
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 
 /**
- * High-efficiency hardware-accelerated OpenGL ES 2.0 compositor that blends either the live
- * CameraX OES texture or the instant-replay MediaPlayer OES texture with the dirty-cached ARGB
- * scoreboard/replay overlay directly into the MediaCodec H.264 input Surface.
+ * Hardware-accelerated OpenGL ES 2.0 compositor that blends either the live CameraX OES texture
+ * or the instant-replay MediaPlayer OES texture with the HD ARGB broadcast overlay bitmap directly
+ * into the MediaCodec H.264 horizontal 16:9 input Surface.
  *
- * Battery & GPU optimizations:
- * - Static GL program, viewport, vertex attributes & sampler bindings configured once in init()
- * - No redundant glClear() on tile-based mobile GPUs (fullscreen opaque quad covers 100% of pixels)
- * - In-place GLUtils.texSubImage2D() updates after initial allocation (zero GPU texture reallocation)
+ * Key quality & reliability guarantees:
+ * - Exact Porter-Duff SRC_OVER premultiplied-alpha compositing (`ovl.rgb + cam.rgb * (1.0 - ovl.a)`),
+ *   eliminating dark halos around HD text and keeping translucent whites (ESPN, Starball) vivid and bright.
+ * - Guaranteed horizontal 16:9 framing via UV rotation & aspect-ratio center-crop matrix (`uCropMatrix`),
+ *   preventing portrait distortion or upside-down flips regardless of device sensor orientation.
+ * - Zero-allocation per-frame rendering with in-place GLUtils.texSubImage2D() updates.
  */
 class EglOverlayCompositor(
     private val encoderSurface: Surface,
@@ -40,12 +44,22 @@ class EglOverlayCompositor(
     private var replayTexId = 0
     private var overlayTexId = 0
     private var stMatrixHandle = 0
+    private var cropMatrixHandle = 0
     private var posHandle = 0
     private var texHandle = 0
     private var camSamplerHandle = 0
     private var ovlSamplerHandle = 0
 
     private val stMatrix = FloatArray(16)
+    private val cameraCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val replayCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val workingCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+
+    @Volatile private var cameraSrcWidth: Int = width
+    @Volatile private var cameraSrcHeight: Int = height
+    @Volatile private var cameraRotationDegrees: Int = 0
+    @Volatile private var cameraCropDirty: Boolean = true
+
     private var lastOverlayVersion = -1L
     private var overlayTextureAllocated = false
 
@@ -103,6 +117,7 @@ class EglOverlayCompositor(
         posHandle = GLES20.glGetAttribLocation(program, "aPosition")
         texHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
         stMatrixHandle = GLES20.glGetUniformLocation(program, "uSTMatrix")
+        cropMatrixHandle = GLES20.glGetUniformLocation(program, "uCropMatrix")
         camSamplerHandle = GLES20.glGetUniformLocation(program, "uCameraTex")
         ovlSamplerHandle = GLES20.glGetUniformLocation(program, "uOverlayTex")
 
@@ -149,6 +164,28 @@ class EglOverlayCompositor(
         replayInputSurface = Surface(replaySurfaceTexture)
     }
 
+    /**
+     * Updates camera source dimensions and rotation degrees from CameraX SurfaceRequest /
+     * TransformationInfo so the encoded output is ALWAYS upright horizontal 16:9 with center-crop.
+     */
+    fun setCameraInputConfig(srcWidth: Int, srcHeight: Int, rotationDegrees: Int) {
+        if (srcWidth > 0 && srcHeight > 0) {
+            cameraSrcWidth = srcWidth
+            cameraSrcHeight = srcHeight
+        }
+        cameraRotationDegrees = ((rotationDegrees % 360) + 360) % 360
+        cameraCropDirty = true
+    }
+
+    fun updateCameraBufferSize(bufWidth: Int, bufHeight: Int) {
+        if (bufWidth > 0 && bufHeight > 0) {
+            cameraSrcWidth = bufWidth
+            cameraSrcHeight = bufHeight
+            cameraCropDirty = true
+            runCatching { cameraSurfaceTexture?.setDefaultBufferSize(bufWidth, bufHeight) }
+        }
+    }
+
     private fun configureOesTexture(texId: Int) {
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -159,24 +196,86 @@ class EglOverlayCompositor(
 
     fun drawFrame(overlayBitmap: Bitmap, overlayVersion: Long, presentationTimeNs: Long) {
         val st = cameraSurfaceTexture ?: return
-        drawFromSurfaceTexture(st, cameraTexId, overlayBitmap, overlayVersion, presentationTimeNs)
+        st.updateTexImage()
+        st.getTransformMatrix(stMatrix)
+
+        // Check whether SurfaceTexture's own stMatrix already rotated the texture 90/270 degrees
+        val stHas90Deg = abs(stMatrix[0]) < 0.5f && abs(stMatrix[1]) > 0.5f
+        val effectiveRot = if (stHas90Deg) {
+            // HAL already applied 90-degree sensor rotation in stMatrix; only apply 180 flip if upside-down
+            if (cameraRotationDegrees == 180) 180 else 0
+        } else {
+            cameraRotationDegrees
+        }
+
+        buildCenterCropUvMatrix(
+            outMatrix = cameraCropMatrix,
+            srcW = cameraSrcWidth,
+            srcH = cameraSrcHeight,
+            dstW = width,
+            dstH = height,
+            rotationDeg = effectiveRot,
+        )
+        cameraCropDirty = false
+
+        renderQuad(cameraTexId, cameraCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
     }
 
     fun drawReplayFrame(overlayBitmap: Bitmap, overlayVersion: Long, presentationTimeNs: Long) {
         val st = replaySurfaceTexture ?: return
-        drawFromSurfaceTexture(st, replayTexId, overlayBitmap, overlayVersion, presentationTimeNs)
+        st.updateTexImage()
+        st.getTransformMatrix(stMatrix)
+        // Replay MP4 is already encoded by our horizontal 16:9 encoder; always use clean identity crop
+        Matrix.setIdentityM(replayCropMatrix, 0)
+        renderQuad(replayTexId, replayCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
     }
 
-    private fun drawFromSurfaceTexture(
-        st: SurfaceTexture,
+    /**
+     * Builds a UV transform matrix that maps horizontal destination coordinates [0..1] to
+     * upright, center-cropped source texture coordinates [0..1], guaranteeing zero vertical stretching.
+     */
+    private fun buildCenterCropUvMatrix(
+        outMatrix: FloatArray,
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        rotationDeg: Int,
+    ) {
+        val isQuarterTurn = rotationDeg == 90 || rotationDeg == 270
+        val orientedSrcW = if (isQuarterTurn) srcH else srcW
+        val orientedSrcH = if (isQuarterTurn) srcW else srcH
+
+        val srcAspect = orientedSrcW.toFloat() / orientedSrcH.toFloat().coerceAtLeast(1f)
+        val dstAspect = dstW.toFloat() / dstH.toFloat().coerceAtLeast(1f)
+
+        var scaleX = 1f
+        var scaleY = 1f
+        if (srcAspect > dstAspect * 1.005f) {
+            // Source is wider than 16:9 -> crop left & right cleanly
+            scaleX = dstAspect / srcAspect
+        } else if (srcAspect < dstAspect * 0.995f) {
+            // Source is taller than 16:9 -> crop top & bottom cleanly
+            scaleY = srcAspect / dstAspect
+        }
+
+        Matrix.setIdentityM(workingCropMatrix, 0)
+        Matrix.translateM(workingCropMatrix, 0, 0.5f, 0.5f, 0f)
+        if (rotationDeg != 0) {
+            Matrix.rotateM(workingCropMatrix, 0, rotationDeg.toFloat(), 0f, 0f, 1f)
+        }
+        Matrix.scaleM(workingCropMatrix, 0, scaleX, scaleY, 1f)
+        Matrix.translateM(workingCropMatrix, 0, -0.5f, -0.5f, 0f)
+        System.arraycopy(workingCropMatrix, 0, outMatrix, 0, 16)
+    }
+
+    private fun renderQuad(
         oesTexId: Int,
+        cropMatrix: FloatArray,
         overlayBitmap: Bitmap,
         overlayVersion: Long,
         presentationTimeNs: Long,
     ) {
-        st.updateTexImage()
-        st.getTransformMatrix(stMatrix)
-
         if (overlayVersion != lastOverlayVersion && !overlayBitmap.isRecycled) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
@@ -190,6 +289,7 @@ class EglOverlayCompositor(
         }
 
         GLES20.glUniformMatrix4fv(stMatrixHandle, 1, false, stMatrix, 0)
+        GLES20.glUniformMatrix4fv(cropMatrixHandle, 1, false, cropMatrix, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
 
@@ -250,18 +350,22 @@ class EglOverlayCompositor(
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
             uniform mat4 uSTMatrix;
+            uniform mat4 uCropMatrix;
             varying vec2 vCameraCoord;
             varying vec2 vOverlayCoord;
             void main() {
                 gl_Position = aPosition;
-                vCameraCoord = (uSTMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
+                vec4 cropped = uCropMatrix * vec4(aTexCoord, 0.0, 1.0);
+                vCameraCoord = (uSTMatrix * cropped).xy;
                 vOverlayCoord = vec2(aTexCoord.x, 1.0 - aTexCoord.y);
             }
         """
 
+        // Exact Porter-Duff SRC_OVER for Android ARGB_8888 premultiplied-alpha bitmaps:
+        // eliminates gray dimming on ESPN watermark and dark anti-aliasing halos on HD scoreboard text.
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
-            precision mediump float;
+            precision highp float;
             uniform samplerExternalOES uCameraTex;
             uniform sampler2D uOverlayTex;
             varying vec2 vCameraCoord;
@@ -269,7 +373,8 @@ class EglOverlayCompositor(
             void main() {
                 vec4 cam = texture2D(uCameraTex, vCameraCoord);
                 vec4 ovl = texture2D(uOverlayTex, vOverlayCoord);
-                gl_FragColor = vec4(mix(cam.rgb, ovl.rgb, ovl.a), 1.0);
+                vec3 composed = clamp(ovl.rgb + cam.rgb * (1.0 - ovl.a), 0.0, 1.0);
+                gl_FragColor = vec4(composed, 1.0);
             }
         """
     }

@@ -180,6 +180,7 @@ fun StudioScreen(
         // Layer 1.5: Instant 10-15s Goal Replay Video Overlay (auto-returns to live camera when done)
         ReplayVideoOverlay(
             replayState = state.replayPlaybackState,
+            isLiveStreaming = isStreamingActive,
             onReplayFinished = onReplayFinished,
         )
 
@@ -272,6 +273,7 @@ fun StudioScreen(
             homeTeam = state.match.home,
             awayTeam = state.match.away,
             stadiumName = state.match.stadiumName,
+            broadcastTitle = state.match.broadcastTitle(),
             overlay = state.overlay,
             streamSettings = state.streamSettings,
             connectionState = state.connectionState,

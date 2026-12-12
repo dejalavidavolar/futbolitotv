@@ -18,6 +18,9 @@
     <string name="action_configure_youtube">Configurar RTMP</string>
     <string name="action_paste">Pegar</string>
     <string name="action_copy">Copiar</string>
+    <string name="action_done">Listo</string>
+    <string name="status_copied">Copiado</string>
+    <string name="label_editing_tab">Editando · %1$s</string>
     <string name="action_reset_match">Reiniciar partido</string>
     <string name="action_remove_logo">Quitar</string>
 
@@ -75,6 +78,7 @@
 
     <!-- Direct RTMP, Speed Test, Recording & Video Profile settings -->
     <string name="section_rtmp_stream">Transmisión por RTMP</string>
+    <string name="label_stream_title">Título de la transmisión</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
     <string name="placeholder_stream_key">xxxx-xxxx-xxxx-xxxx-xxxx</string>

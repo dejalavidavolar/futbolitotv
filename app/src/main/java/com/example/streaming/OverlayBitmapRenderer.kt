@@ -10,11 +10,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.LocalMediaStorage
 import com.example.model.GoalBanner
@@ -22,14 +25,26 @@ import com.example.model.GraphicsPack
 import com.example.model.MatchIntroBanner
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
+import com.example.model.ReplayTransitionEvent
 import com.example.model.TeamInfo
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Renders the selected broadcast GraphicsPack ("Champions") onto an ARGB bitmap burned directly
- * into the live RTMP stream and local MP4 backup:
- * - Exact 2024-26 UEFA Champions League scoreboard (Top-Left, with 2-color team stripes & italic GOOOL bar)
- * - Exact semi-transparent italic ESPN broadcast wordmark (Top-Right)
- * - Official 5-second centered Champions League Match Intro Card
+ * Full-HD, animation-accurate broadcast overlay renderer burned directly into the live YouTube
+ * RTMP stream and local MP4 backup at native encoder resolution (720p / 1080p):
+ * - Crisp pixel-aligned 2024-26 UEFA Champions League scoreboard with exact 5-phase broadcast
+ *   goal animation (2-color kit wipe -> royal-blue GOOOL reveal -> kinetic zoom -> restore wipe -> score digit roll)
+ * - Pure crisp white supersampled ESPN broadcast wordmark (Top-Right, ~90% opacity)
+ * - Animated 5-second UEFA Champions League Match Intro Card (fade/zoom + crest slide + light sheen)
+ * - Exact 3D spherical UEFA Starball Replay Transition Wipe (cobalt glass + neon-lime/cyan rims)
  * - Airy flush bottom-right REPETICIÓN badge during instant goal replays
  */
 class OverlayBitmapRenderer(
@@ -41,14 +56,19 @@ class OverlayBitmapRenderer(
     private val canvas = Canvas(bitmap)
     private val baseScale = width / 1280f
 
+    private val studioTypeface: Typeface = runCatching {
+        ResourcesCompat.getFont(context, R.font.plus_jakarta_sans)
+    }.getOrNull() ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
     private val starballBitmap: Bitmap? = runCatching {
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_starball)
     }.getOrNull()
 
+    // High-resolution 3x supersampled pure-white ESPN wordmark for razor-sharp HD rendering
     private val espnLogoBitmap: Bitmap? = runCatching {
         val drawable = ContextCompat.getDrawable(context, R.drawable.ic_espn_logo) ?: return@runCatching null
-        val targetW = (224 * 2)
-        val targetH = (56 * 2)
+        val targetW = 224 * 3
+        val targetH = 56 * 3
         Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { bmp ->
             val c = Canvas(bmp)
             drawable.setBounds(0, 0, targetW, targetH)
@@ -72,35 +92,44 @@ class OverlayBitmapRenderer(
 
     private val bitmapCache = mutableMapOf<String, Bitmap?>()
 
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { style = Paint.Style.FILL }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+    // Pure crisp white ESPN logo (~90% opacity) paired with premultiplied-alpha GLSL compositing
     private val espnWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        alpha = 178 // ~70% crisp broadcast translucency matching reference clips
+        colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+        alpha = 230
     }
     private val espnShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        alpha = 72
+        alpha = 56
         colorFilter = PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN)
     }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val textMedium = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textMedium = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = Typeface.create(studioTypeface, Typeface.BOLD)
     }
-    private val textBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textBold = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        typeface = Typeface.create(studioTypeface, Typeface.BOLD)
     }
-    private val textGooolItalic = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textGooolItalic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         color = Color.WHITE
         typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         textSkewX = -0.26f
         textScaleX = 0.80f
     }
+
+    // Reusable paths & scratch rects to avoid per-frame allocations at 60fps
+    private val scratchPath = Path()
+    private val scratchRectF = RectF()
+    private val scratchClipPath = Path()
 
     // Exact 2024-26 UEFA Champions League reference palette
     private val colStarballRoyal = Color.parseColor("#FF0A24EE")
@@ -112,23 +141,46 @@ class OverlayBitmapRenderer(
     private val colGoalBarOuterBlue = Color.parseColor("#FF0610BD")
     private val colGoalBarCenterBlue = Color.parseColor("#FF0B22E8")
 
+    private val starballStars: List<SphericalStar3D> by lazy { buildStarballGeometry() }
+
+    /**
+     * Returns true whenever a real-time broadcast animation is active and needs per-frame rendering
+     * on the GL thread (0% extra overhead during resting gameplay).
+     */
+    fun hasActiveAnimation(
+        match: MatchState,
+        replayTransition: ReplayTransitionEvent?,
+    ): Boolean {
+        return match.activeGoalBanner != null ||
+            match.activeMatchIntro != null ||
+            replayTransition != null
+    }
+
     @Synchronized
-    fun render(match: MatchState, overlay: OverlayConfig) {
+    fun render(
+        match: MatchState,
+        overlay: OverlayConfig,
+        replayTransition: ReplayTransitionEvent? = null,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val margin = 32f * baseScale
+        val margin = (30f * baseScale).roundToInt().toFloat()
 
         when (overlay.graphicsPack) {
             GraphicsPack.CHAMPIONS -> {
                 if (overlay.showScoreboard) {
-                    // Fixed official Champions broadcast scale proportional to stream resolution (720p/1080p)
-                    drawChampionsScoreboard(match, margin, baseScale * 0.70f)
+                    // Sharp HD broadcast scoreboard scale proportional to 720p/1080p stream resolution
+                    drawChampionsScoreboard(match, margin, baseScale * 0.78f, nowElapsedMs)
                 }
                 drawEspnBroadcastLogo(margin)
                 match.activeMatchIntro?.let { intro ->
-                    drawChampionsMatchIntroCard(intro, match.home, match.away)
+                    drawAnimatedChampionsMatchIntroCard(intro, match.home, match.away, nowElapsedMs)
                 }
                 if (match.isReplayActive) {
                     drawReplayCornerBadge()
+                }
+                replayTransition?.let { event ->
+                    drawChampionsStarballTransition(event, nowElapsedMs)
                 }
             }
         }
@@ -136,11 +188,11 @@ class OverlayBitmapRenderer(
 
     private fun drawEspnBroadcastLogo(margin: Float) {
         val logo = espnLogoBitmap ?: return
-        val logoH = 26f * baseScale
-        val logoW = logoH * 4.0f
-        val left = width - margin - logoW - 4f * baseScale
-        val top = margin + 4f * baseScale
-        val shadowOffset = 1.6f * baseScale
+        val logoH = (27.5f * baseScale).roundToInt().toFloat()
+        val logoW = (logoH * 4.0f).roundToInt().toFloat()
+        val left = (width - margin - logoW - 4f * baseScale).roundToInt().toFloat()
+        val top = (margin + 4f * baseScale).roundToInt().toFloat()
+        val shadowOffset = (1.5f * baseScale).coerceAtLeast(1f)
         val src = Rect(0, 0, logo.width, logo.height)
 
         canvas.drawBitmap(
@@ -158,11 +210,11 @@ class OverlayBitmapRenderer(
     }
 
     private fun drawReplayCornerBadge() {
-        val badgeW = 178f * baseScale
-        val badgeH = 34f * baseScale
+        val badgeW = (186f * baseScale).roundToInt().toFloat()
+        val badgeH = (36f * baseScale).roundToInt().toFloat()
         val slant = 12f * baseScale
         val left = width - badgeW
-        val bottom = height - 22f * baseScale
+        val bottom = (height - 24f * baseScale).roundToInt().toFloat()
         val top = bottom - badgeH
 
         val badgePath = Path().apply {
@@ -173,13 +225,12 @@ class OverlayBitmapRenderer(
             close()
         }
 
-        // Light airy royal-cobalt frosted glass fill (~46% opacity)
         fillPaint.shader = LinearGradient(
             left, top, width.toFloat(), bottom,
             intArrayOf(
-                Color.parseColor("#74040C6B"),
-                Color.parseColor("#7A0918A8"),
-                Color.parseColor("#7206128A"),
+                Color.parseColor("#88040C6B"),
+                Color.parseColor("#900918A8"),
+                Color.parseColor("#8406128A"),
             ),
             null,
             Shader.TileMode.CLAMP,
@@ -187,7 +238,6 @@ class OverlayBitmapRenderer(
         canvas.drawPath(badgePath, fillPaint)
         fillPaint.shader = null
 
-        // Delicate translucent neon-lime -> cyan crystal hairline
         val borderPath = Path().apply {
             moveTo(width.toFloat(), top + 1f * baseScale)
             lineTo(left + slant, top + 1f * baseScale)
@@ -197,41 +247,39 @@ class OverlayBitmapRenderer(
         strokePaint.shader = LinearGradient(
             left, top, width.toFloat(), top,
             intArrayOf(
-                Color.parseColor("#AD7AF53B"),
-                Color.parseColor("#992CC8FF"),
-                Color.parseColor("#8C1A58FF"),
+                Color.parseColor("#C27AF53B"),
+                Color.parseColor("#B02CC8FF"),
+                Color.parseColor("#991A58FF"),
             ),
             null,
             Shader.TileMode.CLAMP,
         )
-        strokePaint.strokeWidth = 1.5f * baseScale
+        strokePaint.strokeWidth = 1.6f * baseScale
         canvas.drawPath(borderPath, strokePaint)
         strokePaint.shader = null
 
-        // Subtle miniature 5-pointed star outline
-        val starCx = left + slant + 14f * baseScale
+        val starCx = left + slant + 15f * baseScale
         val starCy = top + badgeH / 2f
-        val rOuter = 7.5f * baseScale
+        val rOuter = 7.8f * baseScale
         val rInner = rOuter * 0.45f
         val starPath = Path().apply {
             for (i in 0 until 10) {
                 val r = if (i % 2 == 0) rOuter else rInner
                 val angle = Math.toRadians(-90.0 + i * 36.0)
-                val px = starCx + (kotlin.math.cos(angle) * r).toFloat()
-                val py = starCy + (kotlin.math.sin(angle) * r).toFloat()
+                val px = starCx + (cos(angle) * r).toFloat()
+                val py = starCy + (sin(angle) * r).toFloat()
                 if (i == 0) moveTo(px, py) else lineTo(px, py)
             }
             close()
         }
-        fillPaint.color = Color.parseColor("#577AF53B")
+        fillPaint.color = Color.parseColor("#667AF53B")
         canvas.drawPath(starPath, fillPaint)
-        strokePaint.color = Color.parseColor("#D6FFFFFF")
-        strokePaint.strokeWidth = 1.2f * baseScale
+        strokePaint.color = Color.parseColor("#E6FFFFFF")
+        strokePaint.strokeWidth = 1.3f * baseScale
         canvas.drawPath(starPath, strokePaint)
 
-        // Subtle, clean white REPETICIÓN lettering
-        textMedium.color = Color.parseColor("#E0FFFFFF")
-        textMedium.textSize = 15f * baseScale
+        textMedium.color = Color.parseColor("#F0FFFFFF")
+        textMedium.textSize = 15.5f * baseScale
         textMedium.letterSpacing = 0.09f
         textMedium.textAlign = Paint.Align.LEFT
         val baseline = top + badgeH / 2f - (textMedium.descent() + textMedium.ascent()) / 2f
@@ -239,58 +287,144 @@ class OverlayBitmapRenderer(
         textMedium.letterSpacing = 0f
     }
 
-    private fun drawChampionsMatchIntroCard(
+    /**
+     * Exact animated UEFA Champions League Match Intro Card synchronized to elapsedMs:
+     * smooth fade+scale in, subtle background drift, staggered UCL logo & crests slide,
+     * diagonal broadcast light sheen sweep, and smooth fade-out.
+     */
+    private fun drawAnimatedChampionsMatchIntroCard(
         intro: MatchIntroBanner,
         home: TeamInfo,
         away: TeamInfo,
+        nowElapsedMs: Long,
     ) {
+        val elapsed = (nowElapsedMs - intro.startedAtElapsedMs).coerceAtLeast(0L)
+        if (elapsed >= 5_000L) return
+
+        val inAlpha = easeOutCubic((elapsed / 480f).coerceIn(0f, 1f))
+        val outAlpha = if (elapsed > 4_420L) {
+            1f - easeOutCubic(((elapsed - 4_420L) / 520f).coerceIn(0f, 1f))
+        } else {
+            1f
+        }
+        val cardAlpha = (inAlpha * outAlpha).coerceIn(0f, 1f)
+        if (cardAlpha <= 0.01f) return
+
+        val cardScale = when {
+            elapsed < 540L -> 0.90f + 0.10f * easeOutCubic(elapsed / 540f)
+            elapsed > 4_420L -> 1.0f + 0.045f * easeOutCubic(((elapsed - 4_420L) / 540f).coerceIn(0f, 1f))
+            else -> 1.0f
+        }
+        val bgDriftScale = 1.00f + 0.045f * (elapsed / 4_900f).coerceIn(0f, 1f)
+        val uclLogoP = easeOutCubic(((elapsed - 80L) / 420f).coerceIn(0f, 1f))
+        val crestP = easeOutCubic(((elapsed - 150L) / 460f).coerceIn(0f, 1f))
+        val textP = easeOutCubic(((elapsed - 250L) / 420f).coerceIn(0f, 1f))
+
+        val sheenP = when {
+            elapsed < 680L -> easeOutCubic((elapsed / 680f).coerceIn(0f, 1f))
+            elapsed in 4_420L..4_940L -> easeOutCubic(((elapsed - 4_420L) / 520f).coerceIn(0f, 1f))
+            else -> -1f
+        }
+
         val cardH = height * 0.78f
         val cardW = minOf(width * 0.68f, cardH * 1.48f)
         val left = (width - cardW) / 2f
         val top = (height - cardH) / 2f
         val cardRect = RectF(left, top, left + cardW, top + cardH)
 
+        val saveLayerId = canvas.saveLayerAlpha(cardRect, (cardAlpha * 255f).roundToInt().coerceIn(0, 255))
+        canvas.save()
+        canvas.scale(cardScale, cardScale, width / 2f, height / 2f)
+        canvas.clipRect(cardRect)
+
+        // Drifting background
         introBgBitmap?.let { bg ->
+            canvas.save()
+            canvas.scale(bgDriftScale, bgDriftScale, cardRect.centerX(), cardRect.centerY())
             canvas.drawBitmap(bg, Rect(0, 0, bg.width, bg.height), cardRect, bitmapPaint)
+            canvas.restore()
         } ?: run {
             fillPaint.shader = null
             fillPaint.color = colStarballRoyal
             canvas.drawRect(cardRect, fillPaint)
         }
 
-        uclFullLogoBitmap?.let { logo ->
-            val logoH = cardH * 0.275f
-            val logoW = logoH * (logo.width.toFloat() / logo.height.toFloat().coerceAtLeast(1f))
-            val logoLeft = left + (cardW - logoW) / 2f
-            val logoTop = top + cardH * 0.085f
-            canvas.drawBitmap(
-                logo,
-                Rect(0, 0, logo.width, logo.height),
-                RectF(logoLeft, logoTop, logoLeft + logoW, logoTop + logoH),
-                bitmapPaint,
-            )
+        // Staggered UCL full logo
+        if (uclLogoP > 0.01f) {
+            uclFullLogoBitmap?.let { logo ->
+                val logoH = cardH * 0.275f
+                val logoW = logoH * (logo.width.toFloat() / logo.height.toFloat().coerceAtLeast(1f))
+                val logoLeft = left + (cardW - logoW) / 2f
+                val logoTop = top + cardH * 0.085f
+                val logoScale = 0.88f + 0.12f * uclLogoP
+                canvas.save()
+                canvas.scale(logoScale, logoScale, logoLeft + logoW / 2f, logoTop + logoH / 2f)
+                bitmapPaint.alpha = (uclLogoP * 255f).roundToInt().coerceIn(0, 255)
+                canvas.drawBitmap(
+                    logo,
+                    Rect(0, 0, logo.width, logo.height),
+                    RectF(logoLeft, logoTop, logoLeft + logoW, logoTop + logoH),
+                    bitmapPaint,
+                )
+                bitmapPaint.alpha = 255
+                canvas.restore()
+            }
         }
 
+        // Staggered sliding team crests
         val crestSize = cardH * 0.365f
         val crestTop = top + cardH * 0.21f
-        val homeCenterX = left + cardW * 0.285f
-        val awayCenterX = left + cardW * 0.715f
+        val slideOffset = 42f * baseScale * (1f - crestP)
+        val homeCenterX = left + cardW * 0.285f - slideOffset
+        val awayCenterX = left + cardW * 0.715f + slideOffset
 
-        drawIntroTeamCrest(home, homeCenterX, crestTop + crestSize / 2f, crestSize)
-        drawIntroTeamCrest(away, awayCenterX, crestTop + crestSize / 2f, crestSize)
-
-        val nameY = crestTop + crestSize + cardH * 0.095f
-        textMedium.color = Color.WHITE
-        textMedium.textSize = cardH * 0.056f
-        textMedium.textAlign = Paint.Align.CENTER
-        canvas.drawText(home.name.take(24), homeCenterX, nameY, textMedium)
-        canvas.drawText(away.name.take(24), awayCenterX, nameY, textMedium)
-
-        if (intro.stadiumName.isNotBlank()) {
-            val stadiumY = top + cardH * 0.875f
-            textMedium.textSize = cardH * 0.050f
-            canvas.drawText(intro.stadiumName.take(36), left + cardW / 2f, stadiumY, textMedium)
+        if (crestP > 0.01f) {
+            val crestLayer = canvas.saveLayerAlpha(cardRect, (crestP * 255f).roundToInt().coerceIn(0, 255))
+            drawIntroTeamCrest(home, homeCenterX, crestTop + crestSize / 2f, crestSize)
+            drawIntroTeamCrest(away, awayCenterX, crestTop + crestSize / 2f, crestSize)
+            canvas.restoreToCount(crestLayer)
         }
+
+        // Team names & stadium name
+        if (textP > 0.01f) {
+            val textAlpha = (textP * 255f).roundToInt().coerceIn(0, 255)
+            val nameY = crestTop + crestSize + cardH * 0.095f
+            textMedium.color = Color.argb(textAlpha, 255, 255, 255)
+            textMedium.textSize = cardH * 0.056f
+            textMedium.textAlign = Paint.Align.CENTER
+            canvas.drawText(home.name.take(24), homeCenterX, nameY, textMedium)
+            canvas.drawText(away.name.take(24), awayCenterX, nameY, textMedium)
+
+            if (intro.stadiumName.isNotBlank()) {
+                val stadiumY = top + cardH * 0.875f + (1f - textP) * 14f * baseScale
+                textMedium.textSize = cardH * 0.050f
+                canvas.drawText(intro.stadiumName.take(36), left + cardW / 2f, stadiumY, textMedium)
+            }
+            textMedium.color = Color.WHITE
+        }
+
+        // Broadcast light sheen sweep across intro card
+        if (sheenP in 0.01f..0.99f) {
+            val bandW = cardW * 0.55f
+            val startX = left - bandW + (cardW + bandW * 1.4f) * sheenP
+            fillPaint.shader = LinearGradient(
+                startX, top, startX + bandW, top,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    Color.argb(56, 44, 229, 255),
+                    Color.argb(72, 255, 255, 255),
+                    Color.argb(46, 122, 247, 60),
+                    Color.TRANSPARENT,
+                ),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(cardRect, fillPaint)
+            fillPaint.shader = null
+        }
+
+        canvas.restore()
+        canvas.restoreToCount(saveLayerId)
     }
 
     private fun drawIntroTeamCrest(
@@ -328,16 +462,29 @@ class OverlayBitmapRenderer(
         }
     }
 
-    private fun drawChampionsScoreboard(match: MatchState, margin: Float, s: Float) {
-        val left = margin
-        val top = margin
-        val h = 50f * s
-        val starW = 50f * s
-        val clockW = 108f * s
-        val gap = 7.5f * s
-        val stripeW = 7.8f * s
-        val teamW = 106f * s
-        val scoreW = 100f * s
+    /**
+     * Pixel-aligned HD Champions League Scoreboard with exact 5-phase broadcast goal animation:
+     * 1. 0..410ms: Scoring team's 2-color horizontal kit bar expands across the match bar
+     * 2. 410..730ms: Electric royal-blue push-wipe unveils bold condensed italic "GOOOL"
+     * 3. 730..1550ms: Brief crisp hold + dramatic kinetic zoom-in slant expansion of "GOOOL"
+     * 4. 1550..1830ms: Resting scoreboard wipes back in holding previousScore
+     * 5. 1830..2450ms: Vertical slot-machine digit roll from previousScore -> newScore
+     */
+    private fun drawChampionsScoreboard(
+        match: MatchState,
+        margin: Float,
+        s: Float,
+        nowElapsedMs: Long,
+    ) {
+        val left = margin.roundToInt().toFloat()
+        val top = margin.roundToInt().toFloat()
+        val h = (50f * s).roundToInt().toFloat()
+        val starW = (50f * s).roundToInt().toFloat()
+        val clockW = (108f * s).roundToInt().toFloat()
+        val gap = (7.5f * s).roundToInt().toFloat()
+        val stripeW = (7.8f * s).roundToInt().toFloat()
+        val teamW = (106f * s).roundToInt().toFloat()
+        val scoreW = (100f * s).roundToInt().toFloat()
 
         // 1. Vibrant Electric Royal-Blue Starball Square
         fillPaint.shader = null
@@ -360,49 +507,254 @@ class OverlayBitmapRenderer(
         val clockBaseline = top + h / 2f - (textMedium.descent() + textMedium.ascent()) / 2f
         canvas.drawText(match.formattedClock(), clockX + clockW / 2f, clockBaseline, textMedium)
 
-        // 3. Main Match Bar
+        // 3. Main Match Bar (strictly clipped for crisp UEFA wipes & kinetic GOOOL zoom)
         val barX = clockX + clockW + gap
         val barW = stripeW + teamW + scoreW + teamW + stripeW
 
-        fillPaint.color = colScoreCenterNavy
-        canvas.drawRect(barX, top, barX + barW, top + h, fillPaint)
+        canvas.save()
+        canvas.clipRect(barX, top, barX + barW, top + h)
 
         val activeGoal = match.activeGoalBanner
-        if (activeGoal != null) {
-            drawExactUclGooolBar(barX, top, barW, h, s)
+        if (activeGoal == null) {
+            drawRestingMatchBar(
+                match = match,
+                barX = barX,
+                top = top,
+                stripeW = stripeW,
+                teamW = teamW,
+                scoreW = scoreW,
+                h = h,
+                s = s,
+                homeScore = match.home.score,
+                awayScore = match.away.score,
+                homeRollingFrom = null,
+                awayRollingFrom = null,
+                rollProgress = 0f,
+            )
         } else {
-            drawTwoToneStripe(barX, top, stripeW, h, match.home.colorArgb.toInt(), match.home.secondaryColorArgb.toInt())
+            drawAnimatedGoalMatchBar(
+                match = match,
+                goal = activeGoal,
+                barX = barX,
+                top = top,
+                barW = barW,
+                stripeW = stripeW,
+                teamW = teamW,
+                scoreW = scoreW,
+                h = h,
+                s = s,
+                nowElapsedMs = nowElapsedMs,
+            )
+        }
 
-            val homePanelX = barX + stripeW
-            drawTeamPanel(homePanelX, top, teamW, h, match.home.abbreviation, isLeft = true, s = s)
+        canvas.restore()
+    }
 
-            // Clean solid deep-navy center score zone (NO vertical divider line between scores!)
-            val scoreX = homePanelX + teamW
-            val centerScoreX = scoreX + scoreW / 2f
-            textMedium.textSize = 28f * s
-            textMedium.color = Color.WHITE
-            textMedium.textAlign = Paint.Align.CENTER
-            val scoreBaseline = top + h / 2f - (textMedium.descent() + textMedium.ascent()) / 2f
-            canvas.drawText(match.home.score.toString(), centerScoreX - 24f * s, scoreBaseline, textMedium)
-            canvas.drawText(match.away.score.toString(), centerScoreX + 24f * s, scoreBaseline, textMedium)
+    private fun drawAnimatedGoalMatchBar(
+        match: MatchState,
+        goal: GoalBanner,
+        barX: Float,
+        top: Float,
+        barW: Float,
+        stripeW: Float,
+        teamW: Float,
+        scoreW: Float,
+        h: Float,
+        s: Float,
+        nowElapsedMs: Long,
+    ) {
+        val elapsed = (nowElapsedMs - goal.startedAtElapsedMs).coerceAtLeast(0L)
+        val fromLeft = goal.isHome
+        val topKitColor = goal.accentColorArgb.toInt()
+        val bottomKitColor = goal.secondaryColorArgb.toInt()
+        val oldHome = if (goal.isHome) goal.previousScore else match.home.score
+        val oldAway = if (!goal.isHome) goal.previousScore else match.away.score
 
-            val awayPanelX = scoreX + scoreW
-            drawTeamPanel(awayPanelX, top, teamW, h, match.away.abbreviation, isLeft = false, s = s)
+        when {
+            // Phase 1: Scoring team's 2-color horizontal kit bar expands across the resting match bar (0..410ms)
+            elapsed < 410L -> {
+                drawRestingMatchBar(match, barX, top, stripeW, teamW, scoreW, h, s, oldHome, oldAway, null, null, 0f)
+                val wipeP = easeBroadcastWipe((elapsed / 280f).coerceIn(0f, 1f))
+                val drawW = barW * wipeP
+                val startX = if (fromLeft) barX else barX + barW - drawW
+                fillPaint.shader = null
+                fillPaint.color = topKitColor
+                canvas.drawRect(startX, top, startX + drawW, top + h / 2f, fillPaint)
+                fillPaint.color = bottomKitColor
+                canvas.drawRect(startX, top + h / 2f, startX + drawW, top + h, fillPaint)
+            }
 
-            drawTwoToneStripe(awayPanelX + teamW, top, stripeW, h, match.away.colorArgb.toInt(), match.away.secondaryColorArgb.toInt())
+            // Phase 2: Royal-blue push-wipe sweeps over 2-color kit bar unveiling "GOOOL" (410..730ms)
+            elapsed < 730L -> {
+                fillPaint.shader = null
+                fillPaint.color = topKitColor
+                canvas.drawRect(barX, top, barX + barW, top + h / 2f, fillPaint)
+                fillPaint.color = bottomKitColor
+                canvas.drawRect(barX, top + h / 2f, barX + barW, top + h, fillPaint)
+
+                val revealP = easeBroadcastWipe(((elapsed - 410L) / 320f).coerceIn(0f, 1f))
+                drawKineticGooolBar(barX, top, barW, h, s, revealP, fromLeft, zoomProgress = 0f)
+            }
+
+            // Phase 3: Brief crisp hold (730..1030ms) + dramatic kinetic zoom-in slant expansion (1030..1550ms)
+            elapsed < 1_550L -> {
+                val zoomP = if (elapsed < 1_030L) {
+                    0.14f * ((elapsed - 730L) / 300f).coerceIn(0f, 1f)
+                } else {
+                    val t = ((elapsed - 1_030L) / 520f).coerceIn(0f, 1f)
+                    0.14f + 0.86f * easeKineticZoomIn(t)
+                }
+                drawKineticGooolBar(barX, top, barW, h, s, revealFraction = 1f, fromLeft = fromLeft, zoomProgress = zoomP)
+            }
+
+            // Phase 4: Resting match bar wipes back cleanly holding previousScore (1550..1830ms)
+            elapsed < 1_830L -> {
+                drawKineticGooolBar(barX, top, barW, h, s, revealFraction = 1f, fromLeft = fromLeft, zoomProgress = 1f)
+                val restoreP = easeBroadcastWipe(((elapsed - 1_550L) / 280f).coerceIn(0f, 1f))
+                val revealW = barW * restoreP
+                val clipL = if (fromLeft) barX else barX + barW - revealW
+                canvas.save()
+                canvas.clipRect(clipL, top, clipL + revealW, top + h)
+                drawRestingMatchBar(match, barX, top, stripeW, teamW, scoreW, h, s, oldHome, oldAway, null, null, 0f)
+                canvas.restore()
+            }
+
+            // Phase 5: Beat on old score (1830..1940ms), then vertical slot-machine score roll (1940..2230ms)
+            else -> {
+                val rollP = if (elapsed < 1_940L) {
+                    0f
+                } else {
+                    easeOutCubic(((elapsed - 1_940L) / 290f).coerceIn(0f, 1f))
+                }
+                drawRestingMatchBar(
+                    match = match,
+                    barX = barX,
+                    top = top,
+                    stripeW = stripeW,
+                    teamW = teamW,
+                    scoreW = scoreW,
+                    h = h,
+                    s = s,
+                    homeScore = match.home.score,
+                    awayScore = match.away.score,
+                    homeRollingFrom = if (goal.isHome && rollP < 0.999f) goal.previousScore else null,
+                    awayRollingFrom = if (!goal.isHome && rollP < 0.999f) goal.previousScore else null,
+                    rollProgress = rollP,
+                )
+            }
         }
     }
 
-    /**
-     * Exact royal-blue bar with bold condensed italicized white "GOOOL" matching the live overlay.
-     */
-    private fun drawExactUclGooolBar(
+    private fun drawRestingMatchBar(
+        match: MatchState,
+        barX: Float,
+        top: Float,
+        stripeW: Float,
+        teamW: Float,
+        scoreW: Float,
+        h: Float,
+        s: Float,
+        homeScore: Int,
+        awayScore: Int,
+        homeRollingFrom: Int?,
+        awayRollingFrom: Int?,
+        rollProgress: Float,
+    ) {
+        val barW = stripeW + teamW + scoreW + teamW + stripeW
+        fillPaint.shader = null
+        fillPaint.color = colScoreCenterNavy
+        canvas.drawRect(barX, top, barX + barW, top + h, fillPaint)
+
+        drawTwoToneStripe(barX, top, stripeW, h, match.home.colorArgb.toInt(), match.home.secondaryColorArgb.toInt())
+
+        val homePanelX = barX + stripeW
+        drawTeamPanel(homePanelX, top, teamW, h, match.home.abbreviation, isLeft = true, s = s)
+
+        val scoreX = homePanelX + teamW
+        val centerScoreX = scoreX + scoreW / 2f
+        textMedium.textSize = 28f * s
+        textMedium.textAlign = Paint.Align.CENTER
+        val baseBaseline = top + h / 2f - (textMedium.descent() + textMedium.ascent()) / 2f
+        val travel = h * 0.88f
+
+        drawSlotRollDigit(
+            cx = centerScoreX - 24f * s,
+            top = top,
+            h = h,
+            baseBaseline = baseBaseline,
+            currentScore = homeScore,
+            rollingFrom = homeRollingFrom,
+            rollProgress = rollProgress,
+            travel = travel,
+        )
+        drawSlotRollDigit(
+            cx = centerScoreX + 24f * s,
+            top = top,
+            h = h,
+            baseBaseline = baseBaseline,
+            currentScore = awayScore,
+            rollingFrom = awayRollingFrom,
+            rollProgress = rollProgress,
+            travel = travel,
+        )
+
+        val awayPanelX = scoreX + scoreW
+        drawTeamPanel(awayPanelX, top, teamW, h, match.away.abbreviation, isLeft = false, s = s)
+
+        drawTwoToneStripe(awayPanelX + teamW, top, stripeW, h, match.away.colorArgb.toInt(), match.away.secondaryColorArgb.toInt())
+    }
+
+    private fun drawSlotRollDigit(
+        cx: Float,
+        top: Float,
+        h: Float,
+        baseBaseline: Float,
+        currentScore: Int,
+        rollingFrom: Int?,
+        rollProgress: Float,
+        travel: Float,
+    ) {
+        if (rollingFrom == null) {
+            textMedium.color = Color.WHITE
+            canvas.drawText(currentScore.toString(), cx, baseBaseline, textMedium)
+            return
+        }
+        val p = rollProgress.coerceIn(0f, 1f)
+        canvas.save()
+        canvas.clipRect(cx - h, top, cx + h, top + h)
+
+        val oldAlpha = ((1f - p * 1.25f).coerceIn(0f, 1f) * 255f).roundToInt()
+        if (oldAlpha > 2) {
+            textMedium.color = Color.argb(oldAlpha, 255, 255, 255)
+            canvas.drawText(rollingFrom.toString(), cx, baseBaseline + p * travel, textMedium)
+        }
+        val newAlpha = ((p * 1.35f).coerceIn(0f, 1f) * 255f).roundToInt()
+        if (newAlpha > 2) {
+            textMedium.color = Color.argb(newAlpha, 255, 255, 255)
+            canvas.drawText(currentScore.toString(), cx, baseBaseline - (1f - p) * travel, textMedium)
+        }
+        textMedium.color = Color.WHITE
+        canvas.restore()
+    }
+
+    private fun drawKineticGooolBar(
         barX: Float,
         top: Float,
         barW: Float,
         h: Float,
         s: Float,
+        revealFraction: Float,
+        fromLeft: Boolean,
+        zoomProgress: Float,
     ) {
+        val clipW = barW * revealFraction.coerceIn(0f, 1f)
+        if (clipW <= 0.5f) return
+        val clipLeft = if (fromLeft) barX else barX + barW - clipW
+        val clipRight = clipLeft + clipW
+
+        canvas.save()
+        canvas.clipRect(clipLeft, top, clipRight, top + h)
+
         fillPaint.shader = LinearGradient(
             barX, top, barX + barW, top,
             intArrayOf(colGoalBarOuterBlue, colGoalBarCenterBlue, colGoalBarOuterBlue),
@@ -412,9 +764,175 @@ class OverlayBitmapRenderer(
         canvas.drawRect(barX, top, barX + barW, top + h, fillPaint)
         fillPaint.shader = null
 
+        val zoomScaleX = 0.96f + zoomProgress * 2.25f
+        val zoomScaleY = 1.00f + zoomProgress * 1.95f
         textGooolItalic.textSize = 34f * s
-        val baseline = top + h / 2f - (textGooolItalic.descent() + textGooolItalic.ascent()) / 2f
-        canvas.drawText("GOOOL", barX + barW / 2f, baseline, textGooolItalic)
+        textGooolItalic.textScaleX = 0.78f + zoomProgress * 0.14f
+        textGooolItalic.letterSpacing = 0.04f + zoomProgress * 0.03f
+
+        canvas.save()
+        canvas.translate(barX + barW / 2f, top + h / 2f)
+        canvas.scale(zoomScaleX, zoomScaleY)
+        val baseline = -(textGooolItalic.descent() + textGooolItalic.ascent()) / 2f
+        canvas.drawText("GOOOL", 0f, baseline, textGooolItalic)
+        canvas.restore()
+
+        canvas.restore()
+    }
+
+    /**
+     * Exact 3D spherical UEFA Champions League Starball Replay Transition Wipe burned directly
+     * into the live stream across Live <-> Replay cuts.
+     */
+    private fun drawChampionsStarballTransition(
+        event: ReplayTransitionEvent,
+        nowElapsedMs: Long,
+    ) {
+        val duration = event.durationMs.coerceAtLeast(620L).toFloat()
+        val rawP = ((nowElapsedMs - event.startedAtElapsedMs).coerceAtLeast(0L) / duration).coerceIn(0f, 1f)
+        val p = easeStarballSweep(rawP)
+        if (p <= 0.005f || p >= 0.995f) return
+
+        val scale = if (p < 0.42f) {
+            val t = (p / 0.42f).coerceIn(0f, 1f)
+            0.46f + 0.72f * (1f - (1f - t) * (1f - t))
+        } else {
+            val t = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
+            1.18f + 3.40f * (t * t)
+        }
+
+        val centerXFrac = if (p < 0.35f) {
+            0.66f - 0.16f * (p / 0.35f).coerceIn(0f, 1f)
+        } else {
+            val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            0.50f + 0.24f * (t * t)
+        }
+        val centerYFrac = if (p < 0.35f) {
+            0.46f + 0.04f * (p / 0.35f).coerceIn(0f, 1f)
+        } else {
+            val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            0.50f + 0.28f * (t * t)
+        }
+
+        val starballAlpha = when {
+            p < 0.12f -> (p / 0.12f).coerceIn(0f, 1f)
+            p <= 0.78f -> 1f
+            else -> ((1f - p) / 0.22f).coerceIn(0f, 1f)
+        }
+
+        val yawRad = ((-16f + 44f * p) * PI / 180.0).toFloat()
+        val pitchRad = ((12f - 24f * p) * PI / 180.0).toFloat()
+        val rollRad = ((-10f + 32f * p) * PI / 180.0).toFloat()
+
+        val cx = width * centerXFrac
+        val cy = height * centerYFrac
+        val baseRadius = height * 0.56f * scale
+        val camDist = 3.10f
+        val zHorizon = 1f / camDist
+        val apparentRadius = camDist / sqrt(camDist * camDist - 1f)
+        val clipRadius = baseRadius * apparentRadius
+
+        val gradStartX = cx - clipRadius * 0.85f
+        val gradStartY = cy - clipRadius * 0.55f
+        val gradEndX = cx + clipRadius * 0.85f
+        val gradEndY = cy + clipRadius * 0.65f
+
+        val blueShader = LinearGradient(
+            gradStartX, gradStartY, gradEndX, gradEndY,
+            intArrayOf(
+                Color.argb((192 * starballAlpha).roundToInt(), 0x1A, 0x58, 0xFF),
+                Color.argb((208 * starballAlpha).roundToInt(), 0x0E, 0x2C, 0xF8),
+                Color.argb((214 * starballAlpha).roundToInt(), 0x06, 0x16, 0xC9),
+                Color.argb((196 * starballAlpha).roundToInt(), 0x0E, 0x2C, 0xF8),
+            ),
+            floatArrayOf(0f, 0.42f, 0.78f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        val rimShader = LinearGradient(
+            gradStartX, gradStartY, gradEndX, gradEndY,
+            intArrayOf(
+                Color.argb((232 * starballAlpha).roundToInt(), 0x2C, 0xC8, 0xFF),
+                Color.argb((246 * starballAlpha).roundToInt(), 0x7A, 0xF5, 0x3B),
+                Color.argb((240 * starballAlpha).roundToInt(), 0x39, 0xE2, 0x5B),
+                Color.argb((226 * starballAlpha).roundToInt(), 0x7A, 0xF5, 0x3B),
+            ),
+            floatArrayOf(0f, 0.38f, 0.72f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        val glowShader = LinearGradient(
+            gradStartX, gradStartY, gradEndX, gradEndY,
+            intArrayOf(
+                Color.argb((98 * starballAlpha).roundToInt(), 0x2C, 0xC8, 0xFF),
+                Color.argb((114 * starballAlpha).roundToInt(), 0x7A, 0xF5, 0x3B),
+                Color.argb((98 * starballAlpha).roundToInt(), 0x39, 0xE2, 0x5B),
+            ),
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        val projected = starballStars.mapNotNull { star ->
+            val rc = star.center.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
+            if (rc.z < -0.18f) return@mapNotNull null
+            val path = Path()
+            star.contour.forEachIndexed { idx, pt ->
+                val rp = pt.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
+                val sx: Float
+                val sy: Float
+                if (rp.z >= zHorizon) {
+                    val factor = (camDist / (camDist - rp.z)) * baseRadius
+                    sx = cx + rp.x * factor
+                    sy = cy + rp.y * factor
+                } else {
+                    val xyLen = hypot(rp.x, rp.y).coerceAtLeast(1e-5f)
+                    val overR = clipRadius * (1.03f + (zHorizon - rp.z) * 0.42f)
+                    sx = cx + (rp.x / xyLen) * overR
+                    sy = cy + (rp.y / xyLen) * overR
+                }
+                if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            }
+            path.close()
+            rc.z to path
+        }.sortedBy { it.first }
+
+        scratchClipPath.reset()
+        scratchRectF.set(cx - clipRadius, cy - clipRadius, cx + clipRadius, cy + clipRadius)
+        scratchClipPath.addOval(scratchRectF, Path.Direction.CW)
+
+        canvas.save()
+        canvas.clipPath(scratchClipPath)
+
+        val thinStroke = 3.2f * baseScale * (0.85f + 0.32f * scale.coerceAtMost(2.4f))
+        val auraStroke = thinStroke * 2.8f
+
+        for ((centerZ, starPath) in projected) {
+            fillPaint.shader = blueShader
+            canvas.drawPath(starPath, fillPaint)
+
+            if (centerZ > 0.22f) {
+                fillPaint.shader = RadialGradient(
+                    cx - clipRadius * 0.18f,
+                    cy - clipRadius * 0.24f,
+                    (clipRadius * 0.78f).coerceAtLeast(1f),
+                    Color.argb((58 * starballAlpha * centerZ).roundToInt().coerceIn(0, 255), 0x2C, 0xC8, 0xFF),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawPath(starPath, fillPaint)
+            }
+            fillPaint.shader = null
+
+            strokePaint.shader = glowShader
+            strokePaint.strokeWidth = auraStroke
+            canvas.drawPath(starPath, strokePaint)
+
+            strokePaint.shader = rimShader
+            strokePaint.strokeWidth = thinStroke
+            canvas.drawPath(starPath, strokePaint)
+        }
+        strokePaint.shader = null
+        canvas.restore()
     }
 
     private fun drawTwoToneStripe(x: Float, y: Float, w: Float, h: Float, topColor: Int, bottomColor: Int) {
@@ -435,20 +953,19 @@ class OverlayBitmapRenderer(
         s: Float,
     ) {
         val curveDepth = h * 0.24f
-        val fillPath = Path().apply {
-            if (isLeft) {
-                moveTo(x, y)
-                lineTo(x + w - curveDepth, y)
-                quadTo(x + w + curveDepth * 0.35f, y + h / 2f, x + w - curveDepth, y + h)
-                lineTo(x, y + h)
-                close()
-            } else {
-                moveTo(x + w, y)
-                lineTo(x + curveDepth, y)
-                quadTo(x - curveDepth * 0.35f, y + h / 2f, x + curveDepth, y + h)
-                lineTo(x + w, y + h)
-                close()
-            }
+        scratchPath.reset()
+        if (isLeft) {
+            scratchPath.moveTo(x, y)
+            scratchPath.lineTo(x + w - curveDepth, y)
+            scratchPath.quadTo(x + w + curveDepth * 0.35f, y + h / 2f, x + w - curveDepth, y + h)
+            scratchPath.lineTo(x, y + h)
+            scratchPath.close()
+        } else {
+            scratchPath.moveTo(x + w, y)
+            scratchPath.lineTo(x + curveDepth, y)
+            scratchPath.quadTo(x - curveDepth * 0.35f, y + h / 2f, x + curveDepth, y + h)
+            scratchPath.lineTo(x + w, y + h)
+            scratchPath.close()
         }
         fillPaint.shader = if (isLeft) {
             LinearGradient(
@@ -465,13 +982,17 @@ class OverlayBitmapRenderer(
                 Shader.TileMode.CLAMP,
             )
         }
-        canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(scratchPath, fillPaint)
         fillPaint.shader = null
 
         textMedium.textSize = 24.5f * s
         textMedium.color = Color.WHITE
         textMedium.textAlign = Paint.Align.CENTER
-        val textCenterX = if (isLeft) x + (w - curveDepth * 0.45f) / 2f else x + curveDepth * 0.45f + (w - curveDepth * 0.45f) / 2f
+        val textCenterX = if (isLeft) {
+            x + (w - curveDepth * 0.45f) / 2f
+        } else {
+            x + curveDepth * 0.45f + (w - curveDepth * 0.45f) / 2f
+        }
         val baseline = y + h / 2f - (textMedium.descent() + textMedium.ascent()) / 2f
         canvas.drawText(abbr.take(3).uppercase(), textCenterX, baseline, textMedium)
     }
@@ -519,5 +1040,114 @@ class OverlayBitmapRenderer(
             bmp?.takeIf { !it.isRecycled }?.recycle()
         }
         bitmapCache.clear()
+    }
+
+    // --- Smooth easing helpers matching Compose animations ---
+    private fun easeOutCubic(t: Float): Float {
+        val inv = 1f - t.coerceIn(0f, 1f)
+        return 1f - inv * inv * inv
+    }
+
+    private fun easeBroadcastWipe(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return 1f - (1f - x).pow(2.4f)
+    }
+
+    private fun easeKineticZoomIn(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (1.25f - 0.25f * x)
+    }
+
+    private fun easeStarballSweep(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    // --- 3D Icosahedral Starball Geometry for Replay Transition ---
+    private data class Vec3D(val x: Float, val y: Float, val z: Float) {
+        fun dot(o: Vec3D): Float = x * o.x + y * o.y + z * o.z
+        fun cross(o: Vec3D): Vec3D = Vec3D(
+            y * o.z - z * o.y,
+            z * o.x - x * o.z,
+            x * o.y - y * o.x,
+        )
+        operator fun plus(o: Vec3D): Vec3D = Vec3D(x + o.x, y + o.y, z + o.z)
+        operator fun times(s: Float): Vec3D = Vec3D(x * s, y * s, z * s)
+        fun normalize(): Vec3D {
+            val len = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
+            return Vec3D(x / len, y / len, z / len)
+        }
+        fun rotateX(rad: Float): Vec3D {
+            val c = cos(rad)
+            val s = sin(rad)
+            return Vec3D(x, y * c - z * s, y * s + z * c)
+        }
+        fun rotateY(rad: Float): Vec3D {
+            val c = cos(rad)
+            val s = sin(rad)
+            return Vec3D(x * c + z * s, y, -x * s + z * c)
+        }
+        fun rotateZ(rad: Float): Vec3D {
+            val c = cos(rad)
+            val s = sin(rad)
+            return Vec3D(x * c - y * s, x * s + y * c, z)
+        }
+    }
+
+    private data class SphericalStar3D(
+        val center: Vec3D,
+        val contour: List<Vec3D>,
+    )
+
+    private fun buildStarballGeometry(): List<SphericalStar3D> {
+        val phi = ((1.0 + sqrt(5.0)) / 2.0).toFloat()
+        val rawVerts = listOf(
+            Vec3D(0f, 1f, phi),
+            Vec3D(0f, -1f, phi),
+            Vec3D(0f, 1f, -phi),
+            Vec3D(0f, -1f, -phi),
+            Vec3D(1f, phi, 0f),
+            Vec3D(-1f, phi, 0f),
+            Vec3D(1f, -phi, 0f),
+            Vec3D(-1f, -phi, 0f),
+            Vec3D(phi, 0f, 1f),
+            Vec3D(-phi, 0f, 1f),
+            Vec3D(phi, 0f, -1f),
+            Vec3D(-phi, 0f, -1f),
+        ).map { it.normalize() }
+
+        val alignX = atan2(1f, phi)
+        val verts = rawVerts.map { it.rotateX(alignX) }
+
+        return verts.mapIndexed { idx, center ->
+            val neighbors = verts.filterIndexed { j, v -> j != idx && v.dot(center) > 0.40f }
+            val ref = if (abs(center.x) < 0.8f) Vec3D(1f, 0f, 0f) else Vec3D(0f, 1f, 0f)
+            val u = center.cross(ref).normalize()
+            val v = center.cross(u).normalize()
+            val ordered = neighbors.sortedBy { n -> atan2(n.dot(v), n.dot(u)) }
+
+            val keyPoints = ArrayList<Vec3D>(10)
+            for (k in 0 until 5) {
+                val nCurr = ordered[k]
+                val nNext = ordered[(k + 1) % 5]
+                val tip = (center + nCurr).normalize()
+                val faceCenter = (center + nCurr + nNext).normalize()
+                val valley = (center * 0.62f + faceCenter * 0.38f).normalize()
+                keyPoints.add(tip)
+                keyPoints.add(valley)
+            }
+
+            val subdivPerEdge = 4
+            val contour = ArrayList<Vec3D>(10 * subdivPerEdge)
+            for (k in 0 until 10) {
+                val a = keyPoints[k]
+                val b = keyPoints[(k + 1) % 10]
+                for (step in 0 until subdivPerEdge) {
+                    val t = step.toFloat() / subdivPerEdge.toFloat()
+                    contour.add((a * (1f - t) + b * t).normalize())
+                }
+            }
+            SphericalStar3D(center = center, contour = contour)
+        }
     }
 }

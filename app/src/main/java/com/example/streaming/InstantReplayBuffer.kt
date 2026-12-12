@@ -42,12 +42,39 @@ class H264ReplayRingBuffer(
 
     private val lock = Any()
     private val packets = ArrayDeque<Packet>(1800)
-    private var outputFormat: MediaFormat? = null
+    private var formatMime: String = MediaFormat.MIMETYPE_VIDEO_AVC
+    private var formatWidth: Int = 0
+    private var formatHeight: Int = 0
+    private var csd0Bytes: ByteArray? = null
+    private var csd1Bytes: ByteArray? = null
+    private var hasFormat: Boolean = false
     private var lastAppendedPtsUs: Long = -1L
 
     fun setOutputFormat(format: MediaFormat) {
         synchronized(lock) {
-            outputFormat = format
+            formatMime = format.getString(MediaFormat.KEY_MIME) ?: MediaFormat.MIMETYPE_VIDEO_AVC
+            formatWidth = if (format.containsKey(MediaFormat.KEY_WIDTH)) format.getInteger(MediaFormat.KEY_WIDTH) else 1280
+            formatHeight = if (format.containsKey(MediaFormat.KEY_HEIGHT)) format.getInteger(MediaFormat.KEY_HEIGHT) else 720
+            csd0Bytes = extractByteBufferCopy(format.getByteBuffer("csd-0"))
+            csd1Bytes = extractByteBufferCopy(format.getByteBuffer("csd-1"))
+            hasFormat = formatWidth > 0 && formatHeight > 0 && csd0Bytes != null
+        }
+    }
+
+    private fun extractByteBufferCopy(buf: ByteBuffer?): ByteArray? {
+        if (buf == null) return null
+        val dup = buf.duplicate()
+        dup.rewind()
+        val remaining = dup.remaining()
+        if (remaining <= 0) return null
+        return ByteArray(remaining).also { dup.get(it) }
+    }
+
+    private fun buildFreshMediaFormatLocked(): MediaFormat? {
+        if (!hasFormat || formatWidth <= 0 || formatHeight <= 0) return null
+        return MediaFormat.createVideoFormat(formatMime, formatWidth, formatHeight).apply {
+            csd0Bytes?.let { setByteBuffer("csd-0", ByteBuffer.wrap(it.copyOf())) }
+            csd1Bytes?.let { setByteBuffer("csd-1", ByteBuffer.wrap(it.copyOf())) }
         }
     }
 
@@ -88,7 +115,9 @@ class H264ReplayRingBuffer(
     fun clear() {
         synchronized(lock) {
             packets.clear()
-            outputFormat = null
+            csd0Bytes = null
+            csd1Bytes = null
+            hasFormat = false
             lastAppendedPtsUs = -1L
         }
     }
@@ -102,8 +131,8 @@ class H264ReplayRingBuffer(
         val snapshotFormat: MediaFormat
         val snapshotPackets: List<Packet>
         synchronized(lock) {
-            snapshotFormat = outputFormat ?: return 0L
-            if (packets.size < 15) return 0L
+            snapshotFormat = buildFreshMediaFormatLocked() ?: return 0L
+            if (packets.size < 12) return 0L
             val newestPtsUs = packets.last().ptsUs
             val requestedUs = durationSec.coerceIn(10, 15) * 1_000_000L
             val targetStartUs = newestPtsUs - requestedUs
@@ -125,10 +154,10 @@ class H264ReplayRingBuffer(
             snapshotPackets = packets.subList(startIdx, packets.size).toList()
         }
 
-        if (snapshotPackets.size < 10) return 0L
+        if (snapshotPackets.size < 8) return 0L
         val firstPtsUs = snapshotPackets.first().ptsUs
         val lastPtsUs = snapshotPackets.last().ptsUs
-        val durationMs = ((lastPtsUs - firstPtsUs) / 1_000L).coerceAtLeast(1_000L)
+        val durationMs = ((lastPtsUs - firstPtsUs) / 1_000L).coerceAtLeast(1_500L)
 
         var muxer: MediaMuxer? = null
         return try {
@@ -148,12 +177,13 @@ class H264ReplayRingBuffer(
                 info.offset = 0
                 info.size = pkt.data.size
                 info.presentationTimeUs = normPts
-                info.flags = pkt.flags
+                info.flags = if (pkt.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 muxer.writeSampleData(trackIndex, ByteBuffer.wrap(pkt.data), info)
             }
             muxer.stop()
             durationMs
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("H264ReplayRingBuffer", "Replay MP4 export failed: ${e.message}")
             runCatching { outputFile.delete() }
             0L
         } finally {

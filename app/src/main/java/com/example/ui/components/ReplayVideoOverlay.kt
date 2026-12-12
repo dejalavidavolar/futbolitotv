@@ -27,7 +27,8 @@ import com.example.model.ReplayPlaybackState
 @Composable
 fun ReplayVideoOverlay(
     replayState: ReplayPlaybackState,
-    onReplayFinished: (Long) -> Unit,
+    isLiveStreaming: Boolean,
+    onReplayFinished: (replayId: Long, fromLocalPreviewError: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (replayState) {
@@ -36,7 +37,8 @@ fun ReplayVideoOverlay(
             Mp4ReplayPlayerView(
                 replayId = replayState.id,
                 filePath = replayState.filePath,
-                onFinished = { onReplayFinished(replayState.id) },
+                isLiveStreaming = isLiveStreaming,
+                onFinished = { isError -> onReplayFinished(replayState.id, isError) },
                 modifier = modifier,
             )
         }
@@ -70,7 +72,8 @@ private fun applyCenterCropTransform(
 private fun Mp4ReplayPlayerView(
     replayId: Long,
     filePath: String,
-    onFinished: () -> Unit,
+    isLiveStreaming: Boolean,
+    onFinished: (fromLocalPreviewError: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var mediaPlayer by remember(replayId) { mutableStateOf<MediaPlayer?>(null) }
@@ -109,21 +112,27 @@ private fun Mp4ReplayPlayerView(
                                         lastVideoH = vh
                                         applyCenterCropTransform(selfView, selfView.width, selfView.height, vw, vh)
                                     }
-                                    setOnCompletionListener { onFinished() }
+                                    setOnPreparedListener { readyPlayer ->
+                                        lastVideoW = readyPlayer.videoWidth
+                                        lastVideoH = readyPlayer.videoHeight
+                                        applyCenterCropTransform(selfView, selfView.width, selfView.height, lastVideoW, lastVideoH)
+                                        runCatching { readyPlayer.start() }.onFailure { onFinished(true) }
+                                    }
+                                    setOnCompletionListener {
+                                        if (!isLiveStreaming) {
+                                            onFinished(false)
+                                        }
+                                    }
                                     setOnErrorListener { _, _, _ ->
-                                        onFinished()
+                                        onFinished(true)
                                         true
                                     }
-                                    prepare()
-                                    lastVideoW = videoWidth
-                                    lastVideoH = videoHeight
-                                    applyCenterCropTransform(selfView, width, height, videoWidth, videoHeight)
-                                    start()
+                                    prepareAsync()
                                 }
                                 mediaPlayer = mp
                             }.onFailure {
                                 runCatching { surface.release() }
-                                onFinished()
+                                onFinished(true)
                             }
                         }
 

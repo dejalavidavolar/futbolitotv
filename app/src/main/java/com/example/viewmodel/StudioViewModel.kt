@@ -61,12 +61,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var overlaySaveDebounceJob: Job? = null
     private var matchSaveDebounceJob: Job? = null
     private var streamSaveDebounceJob: Job? = null
+    private var overlayPushDebounceJob: Job? = null
     private var activeReplayTempFile: File? = null
 
     private var bannerIdCounter = 0L
     private var introIdCounter = 0L
     private var replayIdCounter = 0L
     private var transitionIdCounter = 0L
+    private var lastFinishedReplayId = -1L
 
     init {
         broadcastEngine.setMicMuted(false)
@@ -422,44 +424,52 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (isPipelineRunning) {
                 // Inject the exact same HD/FHD replay into the live RTMP stream / local MP4 recording!
                 broadcastEngine.startLiveStreamReplay(mp4File) {
-                    onReplayPlaybackFinished(replayId)
+                    onReplayPlaybackFinished(replayId, fromLocalPreviewError = false)
                 }
             }
 
             // Safety watchdog so replay always returns to live even if MediaPlayer misses a callback
             delay(clipDurationMs.coerceAtLeast(3_000L) + 2_500L)
-            onReplayPlaybackFinished(replayId)
+            onReplayPlaybackFinished(replayId, fromLocalPreviewError = false)
         }
     }
 
-    fun onReplayPlaybackFinished(replayId: Long) {
-        val currentReplay = _uiState.value.replayPlaybackState
-        val matchesCurrent = when (currentReplay) {
-            is ReplayPlaybackState.PlayingMp4 -> currentReplay.id == replayId
-            ReplayPlaybackState.Idle -> false
-        }
-        if (!matchesCurrent) return
-
-        replayOrchestrationJob?.cancel()
-        replayOrchestrationJob = viewModelScope.launch {
-            // Exact Champions League exit wipe returning cleanly to live real-time feed
-            triggerReplayTransitionWipe(durationMs = 780L)
-            delay(390L)
-
-            broadcastEngine.stopLiveStreamReplay()
-            previewReplayRecorder.setPaused(false)
-            _uiState.update {
-                it.copy(
-                    match = it.match.copy(isReplayActive = false),
-                    replayPlaybackState = ReplayPlaybackState.Idle,
-                )
+    fun onReplayPlaybackFinished(replayId: Long, fromLocalPreviewError: Boolean = false) {
+        viewModelScope.launch {
+            if (fromLocalPreviewError && broadcastEngine.isCurrentlyRunning()) {
+                // Never abort the live YouTube stream replay if the secondary on-screen preview hits a codec limit
+                return@launch
             }
-            pushOverlayToEncoder()
-
-            activeReplayTempFile?.let { file ->
-                withContext(Dispatchers.IO) { runCatching { file.delete() } }
+            if (lastFinishedReplayId == replayId) return@launch
+            val currentReplay = _uiState.value.replayPlaybackState
+            val matchesCurrent = when (currentReplay) {
+                is ReplayPlaybackState.PlayingMp4 -> currentReplay.id == replayId
+                ReplayPlaybackState.Idle -> false
             }
-            activeReplayTempFile = null
+            if (!matchesCurrent) return@launch
+            lastFinishedReplayId = replayId
+
+            replayOrchestrationJob?.cancel()
+            replayOrchestrationJob = viewModelScope.launch {
+                // Exact Champions League exit wipe returning cleanly to live real-time feed
+                triggerReplayTransitionWipe(durationMs = 780L)
+                delay(390L)
+
+                broadcastEngine.stopLiveStreamReplay()
+                previewReplayRecorder.setPaused(false)
+                _uiState.update {
+                    it.copy(
+                        match = it.match.copy(isReplayActive = false),
+                        replayPlaybackState = ReplayPlaybackState.Idle,
+                    )
+                }
+                pushOverlayToEncoder()
+
+                activeReplayTempFile?.let { file ->
+                    withContext(Dispatchers.IO) { runCatching { file.delete() } }
+                }
+                activeReplayTempFile = null
+            }
         }
     }
 
@@ -475,6 +485,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 replayTransition = null,
             )
         }
+        pushOverlayToEncoder()
         activeReplayTempFile?.let { file ->
             runCatching { file.delete() }
         }
@@ -484,12 +495,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun triggerReplayTransitionWipe(durationMs: Long) {
         val event = ReplayTransitionEvent(id = ++transitionIdCounter, durationMs = durationMs)
         _uiState.update { it.copy(replayTransition = event) }
+        pushOverlayToEncoder()
         replayTransitionClearJob?.cancel()
         replayTransitionClearJob = viewModelScope.launch {
             delay(durationMs + 80L)
             _uiState.update { state ->
                 if (state.replayTransition?.id == event.id) state.copy(replayTransition = null) else state
             }
+            pushOverlayToEncoder()
         }
     }
 
@@ -610,7 +623,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.copy(match = state.match.copy(stadiumName = stadiumName))
         }
         scheduleSaveMatchConfig()
-        pushOverlayToEncoder()
+        schedulePushOverlayToEncoder()
     }
 
     fun updateTeam(
@@ -639,7 +652,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         scheduleSaveMatchConfig()
-        pushOverlayToEncoder()
+        if (name != null || abbreviation != null) {
+            schedulePushOverlayToEncoder()
+        } else {
+            pushOverlayToEncoder()
+        }
     }
 
     fun persistPickedTeamLogo(isHome: Boolean, sourceUri: Uri) {
@@ -762,8 +779,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun pushOverlayToEncoder() {
+        overlayPushDebounceJob?.cancel()
         val s = _uiState.value
-        broadcastEngine.updateOverlayState(s.match, s.overlay)
+        broadcastEngine.updateOverlayState(s.match, s.overlay, s.replayTransition)
+    }
+
+    private fun schedulePushOverlayToEncoder() {
+        overlayPushDebounceJob?.cancel()
+        overlayPushDebounceJob = viewModelScope.launch {
+            delay(140L)
+            val s = _uiState.value
+            broadcastEngine.updateOverlayState(s.match, s.overlay, s.replayTransition)
+        }
     }
 
     private fun hasNetworkConnection(): Boolean {
@@ -782,6 +809,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         matchIntroDismissJob?.cancel()
         speedTestJob?.cancel()
         savedNoticeDismissJob?.cancel()
+        overlayPushDebounceJob?.cancel()
         cancelActiveReplayImmediate()
         previewReplayRecorder.release()
         goalAudioPlayer.release()

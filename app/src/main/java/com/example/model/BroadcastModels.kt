@@ -1,5 +1,7 @@
 package com.example.model
 
+import android.os.SystemClock
+
 enum class VideoProfile(
     val width: Int,
     val height: Int,
@@ -69,11 +71,13 @@ data class GoalBanner(
     val secondaryColorArgb: Long = 0xFFF8FAFCL,
     val previousScore: Int = 0,
     val newScore: Int = 1,
+    val startedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
 )
 
 data class MatchIntroBanner(
     val id: Long,
     val stadiumName: String,
+    val startedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
 )
 
 sealed interface ReplayPlaybackState {
@@ -88,6 +92,7 @@ sealed interface ReplayPlaybackState {
 data class ReplayTransitionEvent(
     val id: Long,
     val durationMs: Long = 820L,
+    val startedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
 )
 
 data class TeamInfo(
@@ -123,6 +128,12 @@ data class MatchState(
         val minutes = elapsedSeconds / 60
         val seconds = elapsedSeconds % 60
         return "%02d:%02d".format(minutes, seconds)
+    }
+
+    fun broadcastTitle(): String {
+        val homeLabel = home.name.trim().ifBlank { home.abbreviation.ifBlank { "Local" } }
+        val awayLabel = away.name.trim().ifBlank { away.abbreviation.ifBlank { "Rival" } }
+        return "$homeLabel vs $awayLabel"
     }
 }
 

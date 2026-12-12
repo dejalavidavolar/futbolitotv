@@ -47,16 +47,28 @@ class LocalDeviceVideoRecorder(
     private val videoBufferInfo = MediaCodec.BufferInfo()
     private val audioBufferInfo = MediaCodec.BufferInfo()
 
-    fun start(): Boolean {
+    fun start(streamTitle: String = ""): Boolean {
         synchronized(lock) {
             if (active) return true
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            displayFileName = "SuenosTV_$stamp.mp4"
+            val cleanBase = streamTitle
+                .trim()
+                .replace(Regex("[\\\\/:*?\"<>|]+"), "")
+                .replace(Regex("\\s+"), " ")
+                .take(48)
+            displayFileName = if (cleanBase.isNotBlank()) {
+                "$cleanBase - $stamp.mp4"
+            } else {
+                "SuenosTV_$stamp.mp4"
+            }
 
             return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Video.Media.DISPLAY_NAME, displayFileName)
+                        if (cleanBase.isNotBlank()) {
+                            put(MediaStore.Video.Media.TITLE, cleanBase)
+                        }
                         put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                         put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Sueños TV")
                         put(MediaStore.Video.Media.IS_PENDING, 1)

@@ -12,11 +12,14 @@ import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
+import com.example.model.ReplayTransitionEvent
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
 import com.example.model.VideoProfile
@@ -77,12 +80,14 @@ class LiveBroadcastEngine(
 
     @Volatile private var activeSettings: StreamSettings? = null
     @Volatile private var activeProfile: VideoProfile? = null
+    @Volatile private var activeStreamTitle: String = ""
     @Volatile private var cachedSps: ByteArray? = null
     @Volatile private var cachedPps: ByteArray? = null
     @Volatile private var cachedAsc: ByteArray? = null
 
-    private var currentMatch = MatchState()
-    private var currentOverlay = OverlayConfig()
+    @Volatile private var currentMatch = MatchState()
+    @Volatile private var currentOverlay = OverlayConfig()
+    @Volatile private var currentReplayTransition: ReplayTransitionEvent? = null
 
     private var videoEncoder: MediaCodec? = null
     private var audioEncoder: MediaCodec? = null
@@ -113,13 +118,23 @@ class LiveBroadcastEngine(
         isMicMuted.set(muted)
     }
 
-    fun updateOverlayState(match: MatchState, overlay: OverlayConfig) {
+    fun updateOverlayState(
+        match: MatchState,
+        overlay: OverlayConfig,
+        replayTransition: ReplayTransitionEvent? = currentReplayTransition,
+    ) {
         currentMatch = match
         currentOverlay = overlay
+        currentReplayTransition = replayTransition
         val renderer = overlayRenderer
         if (renderer != null && isPipelineActive.get()) {
             glHandler?.post {
-                renderer.render(match, overlay)
+                renderer.render(
+                    match = match,
+                    overlay = overlay,
+                    replayTransition = replayTransition,
+                    nowElapsedMs = SystemClock.elapsedRealtime(),
+                )
                 overlayVersion.incrementAndGet()
             }
         }
@@ -135,6 +150,7 @@ class LiveBroadcastEngine(
         return if (durationMs > 0L && outFile.exists() && outFile.length() > 0L) {
             outFile to durationMs
         } else {
+            Log.w("LiveBroadcastEngine", "Live replay export returned 0ms or empty file")
             runCatching { outFile.delete() }
             null
         }
@@ -146,32 +162,49 @@ class LiveBroadcastEngine(
      */
     fun startLiveStreamReplay(mp4File: File, onCompleted: () -> Unit) {
         val replaySurface = compositor?.replayInputSurface
-        if (!isPipelineActive.get() || replaySurface == null || !mp4File.exists()) {
+        if (!isPipelineActive.get() || replaySurface == null || !mp4File.exists() || mp4File.length() <= 0L) {
+            Log.w("LiveBroadcastEngine", "Cannot start live stream replay (pipelineActive=${isPipelineActive.get()}, fileExists=${mp4File.exists()})")
             return
         }
         stopLiveStreamReplay()
+        val completedOnce = AtomicBoolean(false)
+        fun finishOnce() {
+            if (completedOnce.compareAndSet(false, true)) {
+                stopLiveStreamReplay()
+                onCompleted()
+            }
+        }
+
         runCatching {
             val player = MediaPlayer().apply {
                 setDataSource(mp4File.absolutePath)
                 setVolume(0f, 0f)
                 setSurface(replaySurface)
-                setOnCompletionListener {
-                    stopLiveStreamReplay()
-                    onCompleted()
+                setOnPreparedListener { mp ->
+                    if (isPipelineActive.get() && streamReplayPlayer === mp) {
+                        isReplayInjecting.set(true)
+                        runCatching { mp.start() }.onFailure { err ->
+                            Log.w("LiveBroadcastEngine", "Replay start failed: ${err.message}")
+                            finishOnce()
+                        }
+                    } else {
+                        runCatching { mp.release() }
+                    }
                 }
-                setOnErrorListener { _, _, _ ->
-                    stopLiveStreamReplay()
-                    onCompleted()
+                setOnCompletionListener {
+                    finishOnce()
+                }
+                setOnErrorListener { _, what, extra ->
+                    Log.w("LiveBroadcastEngine", "Replay MediaPlayer error what=$what extra=$extra")
+                    finishOnce()
                     true
                 }
-                prepare()
+                prepareAsync()
             }
             streamReplayPlayer = player
-            isReplayInjecting.set(true)
-            player.start()
-        }.onFailure {
-            stopLiveStreamReplay()
-            onCompleted()
+        }.onFailure { err ->
+            Log.w("LiveBroadcastEngine", "Failed to initialize live replay MediaPlayer: ${err.message}")
+            finishOnce()
         }
     }
 
@@ -201,8 +234,10 @@ class LiveBroadcastEngine(
 
         _connectionState.value = StreamConnectionState.Connecting
         val profile = settings.videoProfile
+        val streamTitle = match.broadcastTitle()
         activeSettings = settings
         activeProfile = profile
+        activeStreamTitle = streamTitle
         cachedSps = null
         cachedPps = null
         cachedAsc = null
@@ -219,9 +254,10 @@ class LiveBroadcastEngine(
                     fps = profile.fps,
                     videoBitrateBps = profile.videoBitrateBps,
                     audioBitrateBps = profile.audioBitrateBps,
+                    streamTitle = streamTitle,
                 )
 
-                val recordLocal = settings.saveRecordingToDevice && deviceRecorder.start()
+                val recordLocal = settings.saveRecordingToDevice && deviceRecorder.start(streamTitle)
                 isDeviceRecordingEnabled.set(recordLocal)
 
                 setupHardwarePipeline(profile)
@@ -257,21 +293,42 @@ class LiveBroadcastEngine(
     }
 
     private fun setupHardwarePipeline(profile: VideoProfile) {
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, profile.width, profile.height).apply {
+        val baseVideoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, profile.width, profile.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
 
+        // Prefer AVC High Profile for sharper HD broadcast text & graphics, with automatic fallback
         val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        vCodec.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val highProfileConfigured = runCatching {
+            val highFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, profile.width, profile.height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
+            }
+            vCodec.configure(highFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            true
+        }.getOrDefault(false)
+        if (!highProfileConfigured) {
+            runCatching { vCodec.reset() }
+            vCodec.configure(baseVideoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         val inputSurface: Surface = vCodec.createInputSurface()
         vCodec.start()
         videoEncoder = vCodec
 
         val renderer = OverlayBitmapRenderer(appContext, profile.width, profile.height).apply {
-            render(currentMatch, currentOverlay)
+            render(
+                match = currentMatch,
+                overlay = currentOverlay,
+                replayTransition = currentReplayTransition,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
         }
         overlayRenderer = renderer
         overlayVersion.incrementAndGet()
@@ -305,6 +362,17 @@ class LiveBroadcastEngine(
                     }
                     lastFrameNs = nowNs
                     runCatching {
+                        val matchSnap = currentMatch
+                        val transitionSnap = currentReplayTransition
+                        if (renderer.hasActiveAnimation(matchSnap, transitionSnap)) {
+                            renderer.render(
+                                match = matchSnap,
+                                overlay = currentOverlay,
+                                replayTransition = transitionSnap,
+                                nowElapsedMs = SystemClock.elapsedRealtime(),
+                            )
+                            overlayVersion.incrementAndGet()
+                        }
                         comp.drawFrame(renderer.bitmap, overlayVersion.get(), nowNs)
                     }
                 }, handler)
@@ -317,6 +385,17 @@ class LiveBroadcastEngine(
                     val nowNs = System.nanoTime()
                     lastFrameNs = nowNs
                     runCatching {
+                        val matchSnap = currentMatch
+                        val transitionSnap = currentReplayTransition
+                        if (renderer.hasActiveAnimation(matchSnap, transitionSnap)) {
+                            renderer.render(
+                                match = matchSnap,
+                                overlay = currentOverlay,
+                                replayTransition = transitionSnap,
+                                nowElapsedMs = SystemClock.elapsedRealtime(),
+                            )
+                            overlayVersion.incrementAndGet()
+                        }
                         comp.drawReplayFrame(renderer.bitmap, overlayVersion.get(), nowNs)
                     }
                 }, handler)
@@ -338,8 +417,17 @@ class LiveBroadcastEngine(
 
     private fun provideCameraSurfaceIfReady() {
         val request = pendingSurfaceRequest ?: return
-        val surface = compositor?.cameraInputSurface ?: return
+        val comp = compositor ?: return
+        val surface = comp.cameraInputSurface ?: return
         pendingSurfaceRequest = null
+
+        val srcW = request.resolution.width
+        val srcH = request.resolution.height
+        comp.updateCameraBufferSize(srcW, srcH)
+        comp.setCameraInputConfig(srcW, srcH, 0)
+        request.setTransformationInfoListener(surfaceExecutor) { info ->
+            comp.setCameraInputConfig(srcW, srcH, info.rotationDegrees)
+        }
         request.provideSurface(surface, surfaceExecutor) {
             // Surface released by CameraX
         }
@@ -442,6 +530,7 @@ class LiveBroadcastEngine(
                     fps = profile.fps,
                     videoBitrateBps = profile.videoBitrateBps,
                     audioBitrateBps = profile.audioBitrateBps,
+                    streamTitle = activeStreamTitle,
                 )
                 val sps = cachedSps
                 val pps = cachedPps
@@ -497,9 +586,9 @@ class LiveBroadcastEngine(
                         if (isDeviceRecordingEnabled.get()) {
                             deviceRecorder.setVideoFormat(format)
                         }
-                        val spsBuf = format.getByteBuffer("csd-0")
-                        val ppsBuf = format.getByteBuffer("csd-1")
-                        if (spsBuf != null && ppsBuf != null) {
+                        val spsBuf = format.getByteBuffer("csd-0")?.duplicate()?.apply { rewind() }
+                        val ppsBuf = format.getByteBuffer("csd-1")?.duplicate()?.apply { rewind() }
+                        if (spsBuf != null && ppsBuf != null && spsBuf.remaining() > 0 && ppsBuf.remaining() > 0) {
                             val sps = ByteArray(spsBuf.remaining()).also { spsBuf.get(it) }
                             val pps = ByteArray(ppsBuf.remaining()).also { ppsBuf.get(it) }
                             cachedSps = sps
