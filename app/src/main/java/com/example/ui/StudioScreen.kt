@@ -149,6 +149,7 @@ fun StudioScreen(
 
     val onStartPreviewReplay = remember(viewModel) { viewModel::startPreviewReplayRecorder }
     val onStopPreviewReplay = remember(viewModel) { viewModel::stopPreviewReplayRecorder }
+    val onDisplayRotationChanged = remember(viewModel) { viewModel::updateDisplayRotation }
     val onTapScreen = remember(viewModel) { viewModel::toggleHudVisibility }
     val onPinchZoom = remember(viewModel) { viewModel::setZoomRatio }
     val onReplayFinished = remember(viewModel) { viewModel::onReplayPlaybackFinished }
@@ -173,6 +174,7 @@ fun StudioScreen(
             previewReplaySurfaceProvider = viewModel.previewReplayRecorder.surfaceProvider,
             onStartPreviewReplay = onStartPreviewReplay,
             onStopPreviewReplay = onStopPreviewReplay,
+            onDisplayRotationChanged = onDisplayRotationChanged,
             onTapScreen = onTapScreen,
             onPinchZoom = onPinchZoom,
         )

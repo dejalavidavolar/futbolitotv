@@ -79,6 +79,8 @@
     <!-- Direct RTMP, Speed Test, Recording & Video Profile settings -->
     <string name="section_rtmp_stream">Transmisión por RTMP</string>
     <string name="label_stream_title">Título de la transmisión</string>
+    <string name="hint_youtube_rtmp_title">YouTube no cambia el título por RTMP; cópialo y pégalo en YouTube Studio antes de transmitir.</string>
+    <string name="action_open_studio">Abrir Studio</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
     <string name="placeholder_stream_key">xxxx-xxxx-xxxx-xxxx-xxxx</string>

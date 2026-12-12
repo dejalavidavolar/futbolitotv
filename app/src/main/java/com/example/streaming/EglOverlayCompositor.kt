@@ -16,7 +16,6 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import kotlin.math.abs
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 compositor that blends either the live CameraX OES texture
@@ -53,12 +52,11 @@ class EglOverlayCompositor(
     private val stMatrix = FloatArray(16)
     private val cameraCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val replayCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
-    private val workingCropMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
     @Volatile private var cameraSrcWidth: Int = width
     @Volatile private var cameraSrcHeight: Int = height
     @Volatile private var cameraRotationDegrees: Int = 0
-    @Volatile private var cameraCropDirty: Boolean = true
+    @Volatile private var currentDisplayRotation: Int = Surface.ROTATION_90
 
     private var lastOverlayVersion = -1L
     private var overlayTextureAllocated = false
@@ -165,8 +163,7 @@ class EglOverlayCompositor(
     }
 
     /**
-     * Updates camera source dimensions and rotation degrees from CameraX SurfaceRequest /
-     * TransformationInfo so the encoded output is ALWAYS upright horizontal 16:9 with center-crop.
+     * Updates camera source dimensions and sensor-to-display rotation degrees from CameraX.
      */
     fun setCameraInputConfig(srcWidth: Int, srcHeight: Int, rotationDegrees: Int) {
         if (srcWidth > 0 && srcHeight > 0) {
@@ -174,14 +171,18 @@ class EglOverlayCompositor(
             cameraSrcHeight = srcHeight
         }
         cameraRotationDegrees = ((rotationDegrees % 360) + 360) % 360
-        cameraCropDirty = true
+    }
+
+    fun setDisplayRotation(surfaceRotation: Int) {
+        if (surfaceRotation == Surface.ROTATION_90 || surfaceRotation == Surface.ROTATION_270) {
+            currentDisplayRotation = surfaceRotation
+        }
     }
 
     fun updateCameraBufferSize(bufWidth: Int, bufHeight: Int) {
         if (bufWidth > 0 && bufHeight > 0) {
             cameraSrcWidth = bufWidth
             cameraSrcHeight = bufHeight
-            cameraCropDirty = true
             runCatching { cameraSurfaceTexture?.setDefaultBufferSize(bufWidth, bufHeight) }
         }
     }
@@ -199,24 +200,16 @@ class EglOverlayCompositor(
         st.updateTexImage()
         st.getTransformMatrix(stMatrix)
 
-        // Check whether SurfaceTexture's own stMatrix already rotated the texture 90/270 degrees
-        val stHas90Deg = abs(stMatrix[0]) < 0.5f && abs(stMatrix[1]) > 0.5f
-        val effectiveRot = if (stHas90Deg) {
-            // HAL already applied 90-degree sensor rotation in stMatrix; only apply 180 flip if upside-down
-            if (cameraRotationDegrees == 180) 180 else 0
-        } else {
-            cameraRotationDegrees
-        }
-
-        buildCenterCropUvMatrix(
-            outMatrix = cameraCropMatrix,
-            srcW = cameraSrcWidth,
-            srcH = cameraSrcHeight,
-            dstW = width,
-            dstH = height,
-            rotationDeg = effectiveRot,
+        CameraGlTransform.computeCropMatrix(
+            stMatrix = stMatrix,
+            srcWidth = cameraSrcWidth,
+            srcHeight = cameraSrcHeight,
+            dstWidth = width,
+            dstHeight = height,
+            displayRotation = currentDisplayRotation,
+            sensorToDisplayRotationDeg = cameraRotationDegrees,
+            outCropMatrix = cameraCropMatrix,
         )
-        cameraCropDirty = false
 
         renderQuad(cameraTexId, cameraCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
     }
@@ -225,48 +218,9 @@ class EglOverlayCompositor(
         val st = replaySurfaceTexture ?: return
         st.updateTexImage()
         st.getTransformMatrix(stMatrix)
-        // Replay MP4 is already encoded by our horizontal 16:9 encoder; always use clean identity crop
+        // Replay MP4 is already encoded upright in horizontal 16:9; always use clean identity crop
         Matrix.setIdentityM(replayCropMatrix, 0)
         renderQuad(replayTexId, replayCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
-    }
-
-    /**
-     * Builds a UV transform matrix that maps horizontal destination coordinates [0..1] to
-     * upright, center-cropped source texture coordinates [0..1], guaranteeing zero vertical stretching.
-     */
-    private fun buildCenterCropUvMatrix(
-        outMatrix: FloatArray,
-        srcW: Int,
-        srcH: Int,
-        dstW: Int,
-        dstH: Int,
-        rotationDeg: Int,
-    ) {
-        val isQuarterTurn = rotationDeg == 90 || rotationDeg == 270
-        val orientedSrcW = if (isQuarterTurn) srcH else srcW
-        val orientedSrcH = if (isQuarterTurn) srcW else srcH
-
-        val srcAspect = orientedSrcW.toFloat() / orientedSrcH.toFloat().coerceAtLeast(1f)
-        val dstAspect = dstW.toFloat() / dstH.toFloat().coerceAtLeast(1f)
-
-        var scaleX = 1f
-        var scaleY = 1f
-        if (srcAspect > dstAspect * 1.005f) {
-            // Source is wider than 16:9 -> crop left & right cleanly
-            scaleX = dstAspect / srcAspect
-        } else if (srcAspect < dstAspect * 0.995f) {
-            // Source is taller than 16:9 -> crop top & bottom cleanly
-            scaleY = srcAspect / dstAspect
-        }
-
-        Matrix.setIdentityM(workingCropMatrix, 0)
-        Matrix.translateM(workingCropMatrix, 0, 0.5f, 0.5f, 0f)
-        if (rotationDeg != 0) {
-            Matrix.rotateM(workingCropMatrix, 0, rotationDeg.toFloat(), 0f, 0f, 1f)
-        }
-        Matrix.scaleM(workingCropMatrix, 0, scaleX, scaleY, 1f)
-        Matrix.translateM(workingCropMatrix, 0, -0.5f, -0.5f, 0f)
-        System.arraycopy(workingCropMatrix, 0, outMatrix, 0, 16)
     }
 
     private fun renderQuad(

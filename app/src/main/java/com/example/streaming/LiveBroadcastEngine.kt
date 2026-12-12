@@ -88,6 +88,7 @@ class LiveBroadcastEngine(
     @Volatile private var currentMatch = MatchState()
     @Volatile private var currentOverlay = OverlayConfig()
     @Volatile private var currentReplayTransition: ReplayTransitionEvent? = null
+    @Volatile private var currentDisplayRotation: Int = Surface.ROTATION_90
 
     private var videoEncoder: MediaCodec? = null
     private var audioEncoder: MediaCodec? = null
@@ -97,6 +98,7 @@ class LiveBroadcastEngine(
     private var streamReplayPlayer: MediaPlayer? = null
     private var glThread: HandlerThread? = null
     private var glHandler: Handler? = null
+    private val surfaceLock = Any()
     private var pendingSurfaceRequest: SurfaceRequest? = null
     private val surfaceExecutor = Executors.newSingleThreadExecutor()
 
@@ -104,8 +106,10 @@ class LiveBroadcastEngine(
     private var streamStartMs = 0L
 
     val encoderSurfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
-        pendingSurfaceRequest = request
-        provideCameraSurfaceIfReady()
+        synchronized(surfaceLock) {
+            pendingSurfaceRequest = request
+            provideCameraSurfaceIfReadyLocked()
+        }
     }
 
     fun isCurrentlyRunning(): Boolean = isPipelineActive.get()
@@ -116,6 +120,13 @@ class LiveBroadcastEngine(
 
     fun setMicMuted(muted: Boolean) {
         isMicMuted.set(muted)
+    }
+
+    fun setDisplayRotation(surfaceRotation: Int) {
+        if (surfaceRotation == Surface.ROTATION_90 || surfaceRotation == Surface.ROTATION_270) {
+            currentDisplayRotation = surfaceRotation
+            compositor?.setDisplayRotation(surfaceRotation)
+        }
     }
 
     fun updateOverlayState(
@@ -347,6 +358,7 @@ class LiveBroadcastEngine(
             try {
                 val comp = EglOverlayCompositor(inputSurface, profile.width, profile.height)
                 comp.init()
+                comp.setDisplayRotation(currentDisplayRotation)
                 compositor = comp
 
                 comp.cameraSurfaceTexture?.setOnFrameAvailableListener({
@@ -416,9 +428,16 @@ class LiveBroadcastEngine(
     }
 
     private fun provideCameraSurfaceIfReady() {
+        synchronized(surfaceLock) {
+            provideCameraSurfaceIfReadyLocked()
+        }
+    }
+
+    private fun provideCameraSurfaceIfReadyLocked() {
         val request = pendingSurfaceRequest ?: return
         val comp = compositor ?: return
         val surface = comp.cameraInputSurface ?: return
+        if (!surface.isValid) return
         pendingSurfaceRequest = null
 
         val srcW = request.resolution.width

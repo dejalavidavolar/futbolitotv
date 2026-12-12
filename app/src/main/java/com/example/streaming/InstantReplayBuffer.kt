@@ -212,8 +212,13 @@ class LocalPreviewReplayRecorder(
         putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
     }
 
+    @Volatile private var currentDisplayRotation: Int = Surface.ROTATION_90
+
     private var encoder: MediaCodec? = null
-    private var inputSurface: Surface? = null
+    private var encoderInputSurface: Surface? = null
+    private var passThrough: EglCameraPassThrough? = null
+    private var glThread: android.os.HandlerThread? = null
+    private var glHandler: android.os.Handler? = null
     private var drainJob: Job? = null
     private var currentProfile: VideoProfile? = null
     private var pendingRequest: SurfaceRequest? = null
@@ -229,9 +234,16 @@ class LocalPreviewReplayRecorder(
         isPaused.set(paused)
     }
 
+    fun setDisplayRotation(surfaceRotation: Int) {
+        if (surfaceRotation == Surface.ROTATION_90 || surfaceRotation == Surface.ROTATION_270) {
+            currentDisplayRotation = surfaceRotation
+            passThrough?.setDisplayRotation(surfaceRotation)
+        }
+    }
+
     fun start(profile: VideoProfile) {
         synchronized(lock) {
-            if (isRunning.get() && currentProfile == profile && encoder != null) {
+            if (isRunning.get() && currentProfile == profile && encoder != null && passThrough != null) {
                 provideSurfaceLocked()
                 return
             }
@@ -240,18 +252,72 @@ class LocalPreviewReplayRecorder(
             ringBuffer.clear()
 
             val startedCodec = configureEncoder(profile.width, profile.height, profile.fps, profile.videoBitrateBps)
+                ?.let { Triple(it.first, it.second, profile) }
                 ?: configureEncoder(1280, 720, 30, 3_500_000)
+                    ?.let { Triple(it.first, it.second, VideoProfile.HD_720_30) }
 
             if (startedCodec == null) {
                 Log.w("LocalReplayRecorder", "Unable to initialize hardware H.264 preview replay encoder")
                 return
             }
 
-            encoder = startedCodec.first
-            inputSurface = startedCodec.second
+            val (codec, codecSurface, activeProf) = startedCodec
+            val thread = android.os.HandlerThread("SuenosReplayGl").apply { start() }
+            val handler = android.os.Handler(thread.looper)
+            val initDone = AtomicBoolean(false)
+            var initError: Throwable? = null
+            var createdPassThrough: EglCameraPassThrough? = null
+            val frameIntervalNs = 1_000_000_000L / activeProf.fps.coerceAtLeast(15)
+            var lastFrameNs = 0L
+
+            handler.post {
+                try {
+                    val pt = EglCameraPassThrough(codecSurface, activeProf.width, activeProf.height)
+                    pt.init()
+                    pt.setDisplayRotation(currentDisplayRotation)
+                    pt.cameraSurfaceTexture?.setOnFrameAvailableListener({
+                        if (!isRunning.get() || isPaused.get()) {
+                            runCatching { pt.cameraSurfaceTexture?.updateTexImage() }
+                            return@setOnFrameAvailableListener
+                        }
+                        val nowNs = System.nanoTime()
+                        if (nowNs - lastFrameNs < frameIntervalNs * 8 / 10) {
+                            runCatching { pt.cameraSurfaceTexture?.updateTexImage() }
+                            return@setOnFrameAvailableListener
+                        }
+                        lastFrameNs = nowNs
+                        runCatching { pt.drawFrame(nowNs) }
+                    }, handler)
+                    createdPassThrough = pt
+                } catch (t: Throwable) {
+                    initError = t
+                } finally {
+                    initDone.set(true)
+                }
+            }
+
+            val deadline = System.currentTimeMillis() + 2500L
+            while (!initDone.get() && System.currentTimeMillis() < deadline) {
+                runCatching { Thread.sleep(10) }
+            }
+
+            if (initError != null || createdPassThrough == null) {
+                Log.w("LocalReplayRecorder", "EGL pass-through init failed: ${initError?.message}")
+                runCatching { thread.quitSafely() }
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+                runCatching { codecSurface.release() }
+                return
+            }
+
+            encoder = codec
+            encoderInputSurface = codecSurface
+            passThrough = createdPassThrough
+            glThread = thread
+            glHandler = handler
             isRunning.set(true)
             provideSurfaceLocked()
-            startDrainLoop(startedCodec.first)
+            startDrainLoop(codec)
         }
     }
 
@@ -305,9 +371,17 @@ class LocalPreviewReplayRecorder(
 
     private fun provideSurfaceLocked() {
         val req = pendingRequest ?: return
-        val surf = inputSurface ?: return
+        val pt = passThrough ?: return
+        val surf = pt.cameraInputSurface ?: return
         if (!surf.isValid) return
         pendingRequest = null
+        val srcW = req.resolution.width
+        val srcH = req.resolution.height
+        pt.updateCameraBufferSize(srcW, srcH)
+        pt.setCameraInputConfig(srcW, srcH, 0)
+        req.setTransformationInfoListener(surfaceExecutor) { info ->
+            pt.setCameraInputConfig(srcW, srcH, info.rotationDegrees)
+        }
         req.provideSurface(surf, surfaceExecutor) {
             // Surface released by CameraX when unbound or reconfigured
         }
@@ -371,7 +445,26 @@ class LocalPreviewReplayRecorder(
         runCatching { encoder?.stop() }
         runCatching { encoder?.release() }
         encoder = null
-        runCatching { inputSurface?.release() }
-        inputSurface = null
+
+        val pt = passThrough
+        val surf = encoderInputSurface
+        val thread = glThread
+        val handler = glHandler
+        passThrough = null
+        encoderInputSurface = null
+        glThread = null
+        glHandler = null
+
+        if (handler != null) {
+            handler.post {
+                runCatching { pt?.release() }
+                runCatching { surf?.release() }
+                runCatching { thread?.quitSafely() }
+            }
+        } else {
+            runCatching { pt?.release() }
+            runCatching { surf?.release() }
+            runCatching { thread?.quitSafely() }
+        }
     }
 }

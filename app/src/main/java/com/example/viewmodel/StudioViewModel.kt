@@ -145,6 +145,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         previewReplayRecorder.stop()
     }
 
+    fun updateDisplayRotation(surfaceRotation: Int) {
+        broadcastEngine.setDisplayRotation(surfaceRotation)
+        previewReplayRecorder.setDisplayRotation(surfaceRotation)
+    }
+
     // --- HUD & Zoom ---
 
     fun toggleHudVisibility() {

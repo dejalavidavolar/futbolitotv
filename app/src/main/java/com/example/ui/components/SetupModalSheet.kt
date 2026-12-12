@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
@@ -1442,6 +1444,7 @@ private fun RtmpStreamingCard(
     onDismissKeyboard: () -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
     var titleCopied by remember { mutableStateOf(false) }
@@ -1469,21 +1472,20 @@ private fun RtmpStreamingCard(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                // Automatic Match Broadcast Title ("Equipo Local vs Rival") with 1-tap copy for YouTube Studio
+                // Automatic Match Broadcast Title ("Equipo Local vs Rival") with 1-tap copy & YouTube Studio shortcut
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = ObsidianBlack,
                     border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = stringResource(R.string.label_stream_title),
                                 style = MaterialTheme.typography.labelSmall,
@@ -1494,40 +1496,87 @@ private fun RtmpStreamingCard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            Text(
+                                text = stringResource(R.string.hint_youtube_rtmp_title),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftSilver.copy(alpha = 0.78f),
+                            )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (titleCopied) PitchEmerald.copy(alpha = 0.22f) else SlateOutline.copy(alpha = 0.25f),
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    clipboard.setText(AnnotatedString(broadcastTitle))
-                                    titleCopied = true
-                                }
-                                .testTag("copy_stream_title_button"),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (titleCopied) PitchEmerald.copy(alpha = 0.22f) else SlateOutline.copy(alpha = 0.25f),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(broadcastTitle))
+                                        titleCopied = true
+                                    }
+                                    .testTag("copy_stream_title_button"),
                             ) {
-                                Icon(
-                                    imageVector = if (titleCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                    contentDescription = stringResource(R.string.action_copy),
-                                    tint = if (titleCopied) PitchEmerald else SoftSilver,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = stringResource(if (titleCopied) R.string.status_copied else R.string.action_copy),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (titleCopied) PitchEmerald else SoftSilver,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (titleCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                        contentDescription = stringResource(R.string.action_copy),
+                                        tint = if (titleCopied) PitchEmerald else SoftSilver,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(if (titleCopied) R.string.status_copied else R.string.action_copy),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (titleCopied) PitchEmerald else SoftSilver,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = PitchEmerald.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(broadcastTitle))
+                                        titleCopied = true
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse("https://studio.youtube.com"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    }
+                                    .testTag("open_youtube_studio_button"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = stringResource(R.string.action_open_studio),
+                                        tint = PitchEmerald,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.action_open_studio),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PitchEmerald,
+                                    )
+                                }
                             }
                         }
                     }

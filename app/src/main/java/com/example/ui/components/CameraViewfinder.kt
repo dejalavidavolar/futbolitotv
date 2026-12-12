@@ -1,9 +1,14 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.hardware.camera2.CaptureRequest
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.Surface
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
@@ -63,6 +68,7 @@ fun CameraViewfinder(
     previewReplaySurfaceProvider: Preview.SurfaceProvider,
     onStartPreviewReplay: (VideoProfile) -> Unit,
     onStopPreviewReplay: () -> Unit,
+    onDisplayRotationChanged: (Int) -> Unit,
     onTapScreen: () -> Unit,
     onPinchZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -71,6 +77,8 @@ fun CameraViewfinder(
     val lifecycleOwner = LocalLifecycleOwner.current
     var cameraUnavailable by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var activeDisplayPreview by remember { mutableStateOf<Preview?>(null) }
+    var activeSecondaryPreview by remember { mutableStateOf<Preview?>(null) }
     var gestureZoom by remember { mutableFloatStateOf(zoomRatio) }
 
     val smoothZoom by animateFloatAsState(
@@ -125,6 +133,33 @@ fun CameraViewfinder(
                 modifier = Modifier.fillMaxSize(),
             )
 
+            // Listen to live sensorLandscape flips (ROTATION_90 <-> ROTATION_270) without restarting camera
+            DisposableEffect(context, previewView) {
+                val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                fun readLandscapeRotation(): Int {
+                    val rot = previewView.display?.rotation
+                        ?: dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+                    return if (rot == Surface.ROTATION_270) Surface.ROTATION_270 else Surface.ROTATION_90
+                }
+                val initialRot = readLandscapeRotation()
+                onDisplayRotationChanged(initialRot)
+
+                val listener = object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) {
+                        val rot = readLandscapeRotation()
+                        onDisplayRotationChanged(rot)
+                        activeDisplayPreview?.targetRotation = rot
+                        activeSecondaryPreview?.targetRotation = rot
+                    }
+                }
+                dm?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+                onDispose {
+                    dm?.unregisterDisplayListener(listener)
+                }
+            }
+
             DisposableEffect(lifecycleOwner, isStreamingActive, videoProfile, enablePreviewReplayBuffer) {
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
@@ -145,9 +180,15 @@ fun CameraViewfinder(
                         }
 
                         val fpsRange = if (videoProfile.fps >= 60) Range(30, 60) else Range(30, 30)
-                        val displayRotation = previewView.display?.rotation
-                            ?.takeIf { it == android.view.Surface.ROTATION_90 || it == android.view.Surface.ROTATION_270 }
-                            ?: android.view.Surface.ROTATION_90
+                        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                        val rawRot = previewView.display?.rotation
+                            ?: dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+                        val displayRotation = if (rawRot == Surface.ROTATION_270) {
+                            Surface.ROTATION_270
+                        } else {
+                            Surface.ROTATION_90
+                        }
+                        onDisplayRotationChanged(displayRotation)
 
                         val profileResolutionSelector = ResolutionSelector.Builder()
                             .setAspectRatioStrategy(
@@ -173,6 +214,7 @@ fun CameraViewfinder(
                         val displayPreview = displayBuilder.build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
+                        activeDisplayPreview = displayPreview
 
                         provider?.unbindAll()
                         boundCamera = when {
@@ -191,6 +233,7 @@ fun CameraViewfinder(
                                 val encoderPreview = encoderBuilder.build().apply {
                                     surfaceProvider = encoderSurfaceProvider
                                 }
+                                activeSecondaryPreview = encoderPreview
                                 provider?.bindToLifecycle(
                                     lifecycleOwner,
                                     availableSelector,
@@ -213,6 +256,7 @@ fun CameraViewfinder(
                                 val replayPreview = replayBuilder.build().apply {
                                     surfaceProvider = previewReplaySurfaceProvider
                                 }
+                                activeSecondaryPreview = replayPreview
                                 provider?.bindToLifecycle(
                                     lifecycleOwner,
                                     availableSelector,
@@ -222,6 +266,7 @@ fun CameraViewfinder(
                             }
                             else -> {
                                 onStopPreviewReplay()
+                                activeSecondaryPreview = null
                                 provider?.bindToLifecycle(
                                     lifecycleOwner,
                                     availableSelector,
@@ -243,6 +288,8 @@ fun CameraViewfinder(
                     runCatching { provider?.unbindAll() }
                     onStopPreviewReplay()
                     boundCamera = null
+                    activeDisplayPreview = null
+                    activeSecondaryPreview = null
                 }
             }
         } else {
