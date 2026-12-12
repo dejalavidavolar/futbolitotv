@@ -199,7 +199,7 @@ class OverlayBitmapRenderer(
                     drawAnimatedChampionsMatchIntroCard(intro, match.home, match.away, nowElapsedMs)
                 }
                 if (match.isReplayActive) {
-                    drawReplayCornerBadge(match, margin)
+                    drawReplayCornerBadge()
                 }
                 replayTransition?.let { event ->
                     drawChampionsStarballTransition(event, nowElapsedMs)
@@ -229,61 +229,27 @@ class OverlayBitmapRenderer(
         canvas.drawBitmap(logo, scratchRect, scratchDstRectF, espnWhitePaint)
     }
 
-    private fun drawReplayCornerBadge(match: MatchState, margin: Float) {
-        val badgeH = (38f * baseScale).roundToInt().toFloat()
-        val badgeW = (182f * baseScale).roundToInt().toFloat()
+    private fun drawReplayCornerBadge() {
+        val badgeW = (186f * baseScale).roundToInt().toFloat()
+        val badgeH = (36f * baseScale).roundToInt().toFloat()
         val slant = 12f * baseScale
-        val bottom = (height - margin).roundToInt().toFloat()
+        val left = width - badgeW
+        val bottom = (height - 24f * baseScale).roundToInt().toFloat()
         val top = bottom - badgeH
-        var ribbonLeft = margin
 
-        // Show circular home club emblem smoothly beside the REPETICIÓN badge on home-team goal replays
-        val homeEmblemBmp = if (match.lastReplayIsHomeGoal) {
-            loadCachedLocalBitmap(match.home.logoUri)
-        } else {
-            null
-        }
-        if (homeEmblemBmp != null) {
-            val circleDiameter = (50f * baseScale).roundToInt().toFloat()
-            val radius = circleDiameter / 2f
-            val cx = margin + radius
-            val cy = top + badgeH / 2f
-
-            fillPaint.shader = null
-            fillPaint.color = Color.parseColor("#D6040A4E")
-            canvas.drawCircle(cx, cy, radius, fillPaint)
-
-            val innerR = radius * 0.78f
-            scratchClipPath.reset()
-            scratchClipPath.addCircle(cx, cy, innerR, Path.Direction.CW)
-            canvas.save()
-            canvas.clipPath(scratchClipPath)
-            scratchDstRectF.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
-            drawBitmapFit(homeEmblemBmp, scratchDstRectF)
-            canvas.restore()
-
-            strokePaint.shader = null
-            strokePaint.color = Color.parseColor("#E6FFFFFF")
-            strokePaint.strokeWidth = 2.0f * baseScale
-            canvas.drawCircle(cx, cy, radius - 1f * baseScale, strokePaint)
-
-            ribbonLeft = margin + circleDiameter + 9f * baseScale
-        }
-
-        val ribbonRight = ribbonLeft + badgeW
         scratchPath.reset()
-        scratchPath.moveTo(ribbonLeft, top)
-        scratchPath.lineTo(ribbonRight, top)
-        scratchPath.lineTo(ribbonRight - slant, bottom)
-        scratchPath.lineTo(ribbonLeft, bottom)
+        scratchPath.moveTo(left + slant, top)
+        scratchPath.lineTo(width.toFloat(), top)
+        scratchPath.lineTo(width.toFloat(), bottom)
+        scratchPath.lineTo(left, bottom)
         scratchPath.close()
 
         fillPaint.shader = LinearGradient(
-            ribbonLeft, top, ribbonRight, bottom,
+            left, top, width.toFloat(), bottom,
             intArrayOf(
                 Color.parseColor("#88040C6B"),
-                Color.parseColor("#920918A8"),
-                Color.parseColor("#8606128A"),
+                Color.parseColor("#900918A8"),
+                Color.parseColor("#8406128A"),
             ),
             null,
             Shader.TileMode.CLAMP,
@@ -291,20 +257,18 @@ class OverlayBitmapRenderer(
         canvas.drawPath(scratchPath, fillPaint)
         fillPaint.shader = null
 
-        val halfStroke = 0.8f * baseScale
         scratchClipPath.reset()
-        scratchClipPath.moveTo(ribbonLeft + halfStroke, top + halfStroke)
-        scratchClipPath.lineTo(ribbonRight - halfStroke, top + halfStroke)
-        scratchClipPath.lineTo(ribbonRight - slant - halfStroke, bottom - halfStroke)
-        scratchClipPath.lineTo(ribbonLeft + halfStroke, bottom - halfStroke)
-        scratchClipPath.close()
+        scratchClipPath.moveTo(width.toFloat(), top + 1f * baseScale)
+        scratchClipPath.lineTo(left + slant, top + 1f * baseScale)
+        scratchClipPath.lineTo(left + 1f * baseScale, bottom - 1f * baseScale)
+        scratchClipPath.lineTo(width.toFloat(), bottom - 1f * baseScale)
 
         strokePaint.shader = LinearGradient(
-            ribbonLeft, top, ribbonRight, top,
+            left, top, width.toFloat(), top,
             intArrayOf(
-                Color.parseColor("#A01A58FF"),
-                Color.parseColor("#B42CC8FF"),
-                Color.parseColor("#CC7AF53B"),
+                Color.parseColor("#C27AF53B"),
+                Color.parseColor("#B02CC8FF"),
+                Color.parseColor("#991A58FF"),
             ),
             null,
             Shader.TileMode.CLAMP,
@@ -313,9 +277,9 @@ class OverlayBitmapRenderer(
         canvas.drawPath(scratchClipPath, strokePaint)
         strokePaint.shader = null
 
-        val starCx = ribbonLeft + 21f * baseScale
+        val starCx = left + slant + 15f * baseScale
         val starCy = top + badgeH / 2f
-        val rOuter = 7.6f * baseScale
+        val rOuter = 7.8f * baseScale
         val rInner = rOuter * 0.45f
         scratchPath.reset()
         for (i in 0 until 10) {
@@ -328,11 +292,11 @@ class OverlayBitmapRenderer(
         scratchPath.close()
         fillPaint.color = Color.parseColor("#667AF53B")
         canvas.drawPath(scratchPath, fillPaint)
-        strokePaint.color = Color.parseColor("#E8FFFFFF")
+        strokePaint.color = Color.parseColor("#E6FFFFFF")
         strokePaint.strokeWidth = 1.3f * baseScale
         canvas.drawPath(scratchPath, strokePaint)
 
-        textMedium.color = Color.parseColor("#F2FFFFFF")
+        textMedium.color = Color.parseColor("#F0FFFFFF")
         textMedium.textSize = 15.5f * baseScale
         textMedium.letterSpacing = 0.09f
         textMedium.textAlign = Paint.Align.LEFT

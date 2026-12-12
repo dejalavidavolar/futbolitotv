@@ -469,14 +469,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             // Launch automatic 10-15s instant goal replay preceded by exact Champions League transition wipe
             if (overlay.goalReplayEnabled && !match.isReplayActive) {
-                scheduleInstantGoalReplay(overlay.goalReplayDurationSec, isHomeGoal = isHome)
+                scheduleInstantGoalReplay(overlay.goalReplayDurationSec)
             }
         } else {
             pushOverlayToEncoder()
         }
     }
 
-    private fun scheduleInstantGoalReplay(durationSec: Int, isHomeGoal: Boolean) {
+    private fun scheduleInstantGoalReplay(durationSec: Int) {
         replayOrchestrationJob?.cancel()
         replayOrchestrationJob = viewModelScope.launch {
             // Brief capture window (1.1s) after +1 so the ball impact & initial celebration are cleanly included
@@ -509,10 +509,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             _uiState.update {
                 it.copy(
-                    match = it.match.copy(
-                        isReplayActive = true,
-                        lastReplayIsHomeGoal = isHomeGoal,
-                    ),
+                    match = it.match.copy(isReplayActive = true),
                     replayPlaybackState = ReplayPlaybackState.PlayingMp4(
                         id = replayId,
                         filePath = mp4File.absolutePath,
@@ -586,10 +583,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 previewReplayRecorder.setPaused(false)
                 _uiState.update {
                     it.copy(
-                        match = it.match.copy(
-                            isReplayActive = false,
-                            lastReplayIsHomeGoal = false,
-                        ),
+                        match = it.match.copy(isReplayActive = false),
                         replayPlaybackState = ReplayPlaybackState.Idle,
                     )
                 }
@@ -612,10 +606,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         previewReplayRecorder.setPaused(false)
         _uiState.update {
             it.copy(
-                match = it.match.copy(
-                    isReplayActive = false,
-                    lastReplayIsHomeGoal = false,
-                ),
+                match = it.match.copy(isReplayActive = false),
                 replayPlaybackState = ReplayPlaybackState.Idle,
                 replayTransition = null,
             )
@@ -745,7 +736,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     activeGoalBanner = null,
                     activeMatchIntro = null,
                     isReplayActive = false,
-                    lastReplayIsHomeGoal = false,
                 ),
             )
         }

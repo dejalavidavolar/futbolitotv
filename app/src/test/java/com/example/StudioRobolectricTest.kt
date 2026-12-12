@@ -119,7 +119,6 @@ class StudioRobolectricTest {
         assertEquals(0, reset.home.score)
         assertEquals(0, reset.away.score)
         assertFalse(reset.clockRunning)
-        assertFalse(reset.lastReplayIsHomeGoal)
         assertNull(reset.activeGoalBanner)
         assertNull(reset.activeMatchIntro)
     }
@@ -164,24 +163,15 @@ class StudioRobolectricTest {
     // --- 3. Compose UI Verification ---
 
     @Test
-    fun replayCornerBadge_showsHomeEmblemOnlyOnHomeGoalReplays() {
-        var isHomeGoal by mutableStateOf(true)
+    fun replayCornerBadge_displaysCleanRepeticionTagWithoutEmblem() {
         composeRule.setContent {
             SuenosTvTheme {
-                ReplayCornerBadge(
-                    homeTeamLogoUri = "file:///tmp/emblem.png",
-                    showHomeEmblem = isHomeGoal,
-                )
+                ReplayCornerBadge()
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("replay_home_emblem").assertIsDisplayed()
         composeRule.onNodeWithText("REPETICIÓN").assertIsDisplayed()
-
-        isHomeGoal = false
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("replay_home_emblem").assertDoesNotExist()
-        composeRule.onNodeWithText("REPETICIÓN").assertIsDisplayed()
     }
 
     @Test

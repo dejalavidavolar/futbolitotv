@@ -164,22 +164,19 @@ fun BroadcastOverlayLayer(
                     }
                 }
             }
+        }
 
-            // 4. Bottom-Left airy "REPETICIÓN" Broadcast Tag (aligned with Scoreboard, shows Home Emblem on home goals)
-            AnimatedVisibility(
-                visible = match.isReplayActive,
-                enter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(200)),
-                exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(170)),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = 4.dp)
-                    .testTag("replay_corner_badge"),
-            ) {
-                ReplayCornerBadge(
-                    homeTeamLogoUri = match.home.logoUri,
-                    showHomeEmblem = match.lastReplayIsHomeGoal,
-                )
-            }
+        // 4. Flush Bottom-Right airy "REPETICIÓN" Broadcast Tag
+        AnimatedVisibility(
+            visible = match.isReplayActive,
+            enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
+            exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = 18.dp)
+                .testTag("replay_corner_badge"),
+        ) {
+            ReplayCornerBadge()
         }
 
         // 5. Full-Bleed Style-Driven Replay Transition Wipe

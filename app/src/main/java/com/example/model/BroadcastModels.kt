@@ -123,7 +123,6 @@ data class MatchState(
     val activeGoalBanner: GoalBanner? = null,
     val activeMatchIntro: MatchIntroBanner? = null,
     val isReplayActive: Boolean = false,
-    val lastReplayIsHomeGoal: Boolean = false,
 ) {
     fun formattedClock(): String {
         val minutes = elapsedSeconds / 60

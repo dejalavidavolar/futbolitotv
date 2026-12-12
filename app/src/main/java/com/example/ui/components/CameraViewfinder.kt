@@ -77,11 +77,10 @@ private data class FocusReticleEvent(
 
 /**
  * Full-bleed native-grade CameraX viewfinder locked to the main rear camera:
- * - Native Camera2 ISP quality: CONTINUOUS_VIDEO autofocus, hardware OIS & EIS/Preview stabilization,
- *   HIGH_QUALITY noise reduction & edge sharpness, AUTO AWB & antibanding (natural un-filtered look)
- * - Full-HD (1080p) sensor capture so 720p streams benefit from crisp optical supersampling
- * - Tap-to-focus & AE metering anywhere on the viewfinder with zero-recomposition animated reticle
- * - Smooth pinch & preset zoom interpolation
+ * - Native CameraX continuous autofocus & automatic exposure (never overridden by Camera2Interop AF locks)
+ * - Hardware stabilization (PREVIEW_STABILIZATION on API 33+, else OIS, else EIS) + HIGH_QUALITY ISP
+ * - Full-HD (1080p) sensor capture for crisp natural sharpness
+ * - Dedicated top-layer gesture surface for reliable Tap-to-Focus (AF-only, keeping AE 100% auto) & pinch zoom
  * - Native-resolution hardware H.264 instant replay buffer matching the selected VideoProfile
  */
 @OptIn(ExperimentalCamera2Interop::class)
@@ -142,46 +141,7 @@ fun CameraViewfinder(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(hasCameraPermission, cameraUnavailable, boundCamera) {
-                detectTapGestures(
-                    onTap = { tapOffset ->
-                        if (!hasCameraPermission || cameraUnavailable) return@detectTapGestures
-                        val cam = boundCamera ?: return@detectTapGestures
-                        val eventId = ++focusSeq
-                        focusReticle = FocusReticleEvent(id = eventId, position = tapOffset, locked = false)
-                        runCatching {
-                            val meteringPoint = previewView.meteringPointFactory.createPoint(
-                                tapOffset.x,
-                                tapOffset.y,
-                            )
-                            val action = FocusMeteringAction.Builder(
-                                meteringPoint,
-                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
-                            )
-                                .setAutoCancelDuration(5, TimeUnit.SECONDS)
-                                .build()
-                            val future = cam.cameraControl.startFocusAndMetering(action)
-                            val mainExec = ContextCompat.getMainExecutor(context)
-                            future.addListener({
-                                val success = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
-                                if (success && focusReticle?.id == eventId) {
-                                    focusReticle = focusReticle?.copy(locked = true)
-                                }
-                            }, mainExec)
-                        }
-                    },
-                )
-            }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom != 1f) {
-                        val updated = (gestureZoom * zoom).coerceIn(1.0f, 4.0f)
-                        gestureZoom = updated
-                        onPinchZoom(updated)
-                    }
-                }
-            },
+            .background(Color.Black),
     ) {
         if (hasCameraPermission && !cameraUnavailable) {
             AndroidView(
@@ -235,7 +195,7 @@ fun CameraViewfinder(
                             return@addListener
                         }
 
-                        val fpsRange = if (videoProfile.fps >= 60) Range(30, 60) else Range(30, 30)
+                        val fpsRange = if (videoProfile.fps >= 60) Range(30, 60) else Range(24, 30)
                         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
                         val rawRot = previewView.display?.rotation
                             ?: dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
@@ -258,36 +218,32 @@ fun CameraViewfinder(
                             )
                             .build()
 
-                        fun configureNativeVideoIsp(builder: Preview.Builder) {
-                            runCatching {
-                                Camera2Interop.Extender(builder)
-                                    .setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                    .setCaptureRequestOption(
-                                        CaptureRequest.CONTROL_AF_MODE,
-                                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO,
-                                    )
-                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-                                    .setCaptureRequestOption(
-                                        CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
-                                        CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO,
-                                    )
-                                    .setCaptureRequestOption(
-                                        CaptureRequest.NOISE_REDUCTION_MODE,
-                                        CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY,
-                                    )
-                                    .setCaptureRequestOption(
-                                        CaptureRequest.EDGE_MODE,
-                                        CaptureRequest.EDGE_MODE_HIGH_QUALITY,
-                                    )
-                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                            }
-                        }
+                        val previewStabSupported = runCatching {
+                            val camInfo = provider?.getCameraInfo(availableSelector)
+                            camInfo != null && Preview.getPreviewCapabilities(camInfo).isStabilizationSupported
+                        }.getOrDefault(false)
 
-                        val displayBuilder = Preview.Builder()
+                        // IMPORTANT: Never override CONTROL_AF_MODE, CONTROL_AE_MODE, or CONTROL_MODE via
+                        // Camera2Interop! Let CameraX manage continuous autofocus, tap-to-focus (AF-only),
+                        // and automatic exposure natively just like the system camera app.
+                        fun buildNativePreview(): Preview.Builder = Preview.Builder()
                             .setTargetRotation(displayRotation)
                             .setResolutionSelector(sensorResolutionSelector)
-                            .also(::configureNativeVideoIsp)
-                        val displayPreview = displayBuilder.build().apply {
+                            .setTargetFrameRate(fpsRange)
+                            .apply {
+                                if (previewStabSupported) {
+                                    setPreviewStabilizationEnabled(true)
+                                }
+                                runCatching {
+                                    Camera2Interop.Extender(this)
+                                        .setCaptureRequestOption(
+                                            CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                                            CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO,
+                                        )
+                                }
+                            }
+
+                        val displayPreview = buildNativePreview().build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
                         activeDisplayPreview = displayPreview
@@ -296,11 +252,7 @@ fun CameraViewfinder(
                         boundCamera = when {
                             isStreamingActive -> {
                                 onStopPreviewReplay()
-                                val encoderBuilder = Preview.Builder()
-                                    .setTargetRotation(displayRotation)
-                                    .setResolutionSelector(sensorResolutionSelector)
-                                    .also(::configureNativeVideoIsp)
-                                val encoderPreview = encoderBuilder.build().apply {
+                                val encoderPreview = buildNativePreview().build().apply {
                                     surfaceProvider = encoderSurfaceProvider
                                 }
                                 activeSecondaryPreview = encoderPreview
@@ -313,11 +265,7 @@ fun CameraViewfinder(
                             }
                             enablePreviewReplayBuffer -> {
                                 onStartPreviewReplay(videoProfile)
-                                val replayBuilder = Preview.Builder()
-                                    .setTargetRotation(displayRotation)
-                                    .setResolutionSelector(sensorResolutionSelector)
-                                    .also(::configureNativeVideoIsp)
-                                val replayPreview = replayBuilder.build().apply {
+                                val replayPreview = buildNativePreview().build().apply {
                                     surfaceProvider = previewReplaySurfaceProvider
                                 }
                                 activeSecondaryPreview = replayPreview
@@ -340,7 +288,9 @@ fun CameraViewfinder(
                         }
 
                         boundCamera?.let { cam ->
-                            applyHardwareVideoStabilization(cam)
+                            if (!previewStabSupported) {
+                                applyHardwareVideoStabilization(cam)
+                            }
                             val state = cam.cameraInfo.zoomState.value
                             val minZ = state?.minZoomRatio ?: 1.0f
                             val maxZ = state?.maxZoomRatio ?: 4.0f
@@ -360,6 +310,53 @@ fun CameraViewfinder(
                     activeSecondaryPreview = null
                 }
             }
+
+            // Dedicated transparent Compose touch overlay ABOVE AndroidView so PreviewView never swallows
+            // tap-to-focus or pinch-zoom gestures (still sits beneath MinimalistHudLayer!).
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(boundCamera) {
+                        detectTapGestures(
+                            onTap = { tapOffset ->
+                                val cam = boundCamera ?: return@detectTapGestures
+                                val eventId = ++focusSeq
+                                focusReticle = FocusReticleEvent(id = eventId, position = tapOffset, locked = false)
+                                runCatching {
+                                    val meteringPoint = previewView.meteringPointFactory.createPoint(
+                                        tapOffset.x,
+                                        tapOffset.y,
+                                    )
+                                    // AF-ONLY: focuses accurately at the tapped point while keeping Auto Exposure 100% automatic,
+                                    // then automatically resumes full-frame continuous autofocus after 4 seconds.
+                                    val action = FocusMeteringAction.Builder(
+                                        meteringPoint,
+                                        FocusMeteringAction.FLAG_AF,
+                                    )
+                                        .setAutoCancelDuration(4, TimeUnit.SECONDS)
+                                        .build()
+                                    val future = cam.cameraControl.startFocusAndMetering(action)
+                                    val mainExec = ContextCompat.getMainExecutor(context)
+                                    future.addListener({
+                                        val success = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
+                                        if (success && focusReticle?.id == eventId) {
+                                            focusReticle = focusReticle?.copy(locked = true)
+                                        }
+                                    }, mainExec)
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            if (zoom != 1f) {
+                                val updated = (gestureZoom * zoom).coerceIn(1.0f, 4.0f)
+                                gestureZoom = updated
+                                onPinchZoom(updated)
+                            }
+                        }
+                    },
+            )
 
             // Tap-to-focus visual reticle (zero per-frame recompositions)
             focusReticle?.let { event ->
@@ -397,8 +394,10 @@ fun CameraViewfinder(
 }
 
 /**
- * Safely enables native hardware video stabilization (PREVIEW_STABILIZATION on API 33+ or EIS ON)
- * and Optical Image Stabilization (OIS) whenever supported by the device camera sensor.
+ * Safely enables native hardware stabilization without touching AF/AE controls:
+ * 1) PREVIEW_STABILIZATION on API 33+ (coordinates OIS+EIS natively across preview & encoder)
+ * 2) Else Optical Image Stabilization (OIS) when supported (zero digital crop)
+ * 3) Else standard Electronic Video Stabilization (EIS) when supported
  */
 @OptIn(ExperimentalCamera2Interop::class)
 private fun applyHardwareVideoStabilization(camera: Camera) {
@@ -406,44 +405,47 @@ private fun applyHardwareVideoStabilization(camera: Camera) {
         val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
         val c2Control = Camera2CameraControl.from(camera.cameraControl)
         val optionsBuilder = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(
-                CaptureRequest.CONTROL_AF_MODE,
-                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO,
-            )
+        var hasOption = false
 
         val videoStabModes = c2Info.getCameraCharacteristic(
             CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
         )
-        if (videoStabModes != null) {
-            val previewStabSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                videoStabModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
-            when {
-                previewStabSupported -> {
-                    optionsBuilder.setCaptureRequestOption(
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION,
-                    )
-                }
-                videoStabModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) -> {
-                    optionsBuilder.setCaptureRequestOption(
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON,
-                    )
-                }
-            }
-        }
-
         val oisModes = c2Info.getCameraCharacteristic(
             CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
         )
-        if (oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
-            optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON,
-            )
+
+        val previewStabSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION) == true
+        val oisSupported = oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+        val eisSupported = videoStabModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+
+        when {
+            previewStabSupported -> {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION,
+                )
+                hasOption = true
+            }
+            oisSupported -> {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON,
+                )
+                hasOption = true
+            }
+            eisSupported -> {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON,
+                )
+                hasOption = true
+            }
         }
 
-        c2Control.addCaptureRequestOptions(optionsBuilder.build())
+        if (hasOption) {
+            c2Control.addCaptureRequestOptions(optionsBuilder.build())
+        }
     }
 }
 
