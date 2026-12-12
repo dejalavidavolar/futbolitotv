@@ -342,7 +342,6 @@ class LiveBroadcastEngine(
         if (isPipelineActive.get()) return
         currentMatch = match
         currentOverlay = overlay
-        goalAudioMixer.setVolume(overlay.goalAudioVolume)
         h264ReplayBuffer.clear()
         _lastSavedFileName.value = null
 
@@ -422,17 +421,17 @@ class LiveBroadcastEngine(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
-        // Prefer AVC High Profile for sharper HD broadcast text & graphics, with automatic fallback
+        // Prefer AVC High Profile with YouTube-optimal 2s GOP for sharper motion & grass detail
         val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         val highProfileConfigured = runCatching {
             val highFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, profile.width, profile.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, profile.videoBitrateBps)
                 setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
                 setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
             }
@@ -447,7 +446,11 @@ class LiveBroadcastEngine(
         vCodec.start()
         videoEncoder = vCodec
 
-        val renderer = OverlayBitmapRenderer(appContext, profile.width, profile.height).apply {
+        // Cap software overlay canvas at 1280x720 (exact 16:9); GL_LINEAR upscales cleanly to 1080p
+        // while slashing CPU rasterization + GPU texSubImage2D upload bandwidth by 56% during animations!
+        val overlayW = minOf(profile.width, 1280)
+        val overlayH = minOf(profile.height, 720)
+        val renderer = OverlayBitmapRenderer(appContext, overlayW, overlayH).apply {
             render(
                 match = currentMatch,
                 overlay = currentOverlay,

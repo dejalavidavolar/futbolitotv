@@ -150,7 +150,8 @@ fun StudioScreen(
     val onStartPreviewReplay = remember(viewModel) { viewModel::startPreviewReplayRecorder }
     val onStopPreviewReplay = remember(viewModel) { viewModel::stopPreviewReplayRecorder }
     val onDisplayRotationChanged = remember(viewModel) { viewModel::updateDisplayRotation }
-    val onTapScreen = remember(viewModel) { viewModel::toggleHudVisibility }
+    val onShowHud = remember(viewModel) { viewModel::showHudControls }
+    val onHideHud = remember(viewModel) { viewModel::hideHudControls }
     val onPinchZoom = remember(viewModel) { viewModel::setZoomRatio }
     val onPrepareExitWipe = remember(viewModel) { viewModel::onPrepareReplayExitWipe }
     val onReplayFinished = remember(viewModel) { viewModel::onReplayPlaybackFinished }
@@ -164,7 +165,7 @@ fun StudioScreen(
     val onDismissSavedNotice = remember(viewModel) { viewModel::dismissSavedRecordingNotice }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + replay buffer)
+        // Layer 1: Full-bleed CameraX hardware viewfinder (native video ISP, tap-to-focus, smooth zoom, replay buffer)
         CameraViewfinder(
             hasCameraPermission = hasCameraPermission,
             zoomRatio = state.zoomRatio,
@@ -176,7 +177,6 @@ fun StudioScreen(
             onStartPreviewReplay = onStartPreviewReplay,
             onStopPreviewReplay = onStopPreviewReplay,
             onDisplayRotationChanged = onDisplayRotationChanged,
-            onTapScreen = onTapScreen,
             onPinchZoom = onPinchZoom,
         )
 
@@ -256,9 +256,11 @@ fun StudioScreen(
                 }
             }
 
-            // Layer 3: Ultra-minimalist tap-to-reveal HUD (stays mounted so bottom bar glides out smoothly when Settings opens)
+            // Layer 3: Ultra-minimalist bottom-edge-reveal HUD (stays mounted so bottom bar glides out smoothly)
             MinimalistHudLayer(
                 state = state,
+                onShowHud = onShowHud,
+                onHideHud = onHideHud,
                 onToggleEcoScreen = onToggleEcoScreen,
                 onOpenSettings = onOpenSettings,
                 onSelectZoom = onPinchZoom,
@@ -295,7 +297,6 @@ fun StudioScreen(
             onToggleGoalReplayEnabled = remember(viewModel) { viewModel::toggleGoalReplayEnabled },
             onSelectGoalReplayDuration = remember(viewModel) { viewModel::updateGoalReplayDuration },
             onToggleGoalAudioEnabled = remember(viewModel) { viewModel::toggleGoalAudioEnabled },
-            onUpdateGoalAudioVolume = remember(viewModel) { viewModel::updateGoalAudioVolume },
             onAddGoalAudioClips = remember(viewModel) { viewModel::addGoalAudioClips },
             onTogglePreviewGoalAudio = remember(viewModel) { viewModel::togglePreviewGoalAudio },
             onRemoveGoalAudioClip = remember(viewModel) { viewModel::removeGoalAudioClip },

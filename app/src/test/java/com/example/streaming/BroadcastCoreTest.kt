@@ -1,7 +1,6 @@
 package com.example.streaming
 
 import com.example.audio.GoalAudioMixer
-import com.example.audio.GoalAudioPlayer
 import com.example.model.MatchState
 import com.example.model.StreamSettings
 import com.example.model.TeamInfo
@@ -152,23 +151,12 @@ class BroadcastCoreTest {
     }
 
     @Test
-    fun goalAudioPlayer_computeHardwareVolumeTargetMatchesExactPercentage() {
-        // 0% always mutes cleanly
-        assertEquals(0 to 0f, GoalAudioPlayer.computeHardwareVolumeTarget(0f, 15))
-        // 100% maps to max step with 1.0 fine gain
-        assertEquals(15 to 1f, GoalAudioPlayer.computeHardwareVolumeTarget(1f, 15))
-
-        // Arbitrary percentages across 15-step and 25-step Android devices reproduce exact output ratio
-        val targets = listOf(0.10f, 0.25f, 0.50f, 0.73f, 0.85f, 1.0f)
-        for (maxSteps in listOf(15, 25)) {
-            for (requested in targets) {
-                val (step, fineGain) = GoalAudioPlayer.computeHardwareVolumeTarget(requested, maxSteps)
-                assertTrue(step in 1..maxSteps)
-                assertTrue(fineGain in 0f..1f)
-                val effective = (step.toFloat() / maxSteps.toFloat()) * fineGain
-                assertEquals(requested, effective, 0.001f)
-            }
-        }
+    fun defaultMatchState_usesOfficialSuenosDeNinezFcColors() {
+        val defaultMatch = MatchState()
+        assertEquals("Sueños de Niñez FC", defaultMatch.home.name)
+        assertEquals("SDN", defaultMatch.home.abbreviation)
+        assertEquals(0xFF15803DL, defaultMatch.home.colorArgb)
+        assertEquals(0xFF111418L, defaultMatch.home.secondaryColorArgb)
     }
 
     // --- Connection Speed Test Profile Recommendation & Models ---

@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -94,6 +95,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun MinimalistHudLayer(
     state: StudioUiState,
+    onShowHud: () -> Unit,
+    onHideHud: () -> Unit,
     onToggleEcoScreen: () -> Unit,
     onOpenSettings: (SetupTab) -> Unit,
     onSelectZoom: (Float) -> Unit,
@@ -108,61 +111,97 @@ fun MinimalistHudLayer(
     val showHudControls = state.hudVisible && !state.ecoScreenActive && !isSetupOpen
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle live / recording elapsed indicator when HUD is hidden
-        AnimatedVisibility(
-            visible = !state.hudVisible && !state.ecoScreenActive && !isSetupOpen,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = ObsidianBlack.copy(alpha = 0.50f),
+        // Landscape bottom-edge tap / swipe-up reveal zone when HUD is hidden
+        // (keeps the rest of the camera viewfinder dedicated to tap-to-focus)
+        if (!state.hudVisible && !state.ecoScreenActive && !isSetupOpen) {
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(84.dp)
+                    .testTag("bottom_hud_reveal_zone")
+                    .pointerInput(onShowHud) {
+                        detectTapGestures(onTap = { onShowHud() })
+                    }
+                    .pointerInput(onShowHud) {
+                        var cumulativeUp = 0f
+                        var triggered = false
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                cumulativeUp = 0f
+                                triggered = false
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeUp += dragAmount
+                                if (!triggered && cumulativeUp < -18f) {
+                                    triggered = true
+                                    onShowHud()
+                                }
+                            },
+                        )
+                    }
+                    .padding(bottom = 12.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = ObsidianBlack.copy(alpha = 0.56f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                 ) {
-                    when (val conn = state.connectionState) {
-                        is StreamConnectionState.Live -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(LiveCrimson),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            LiveElapsedText(liveState = conn)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "· Toca para controles",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.72f),
-                            )
-                        }
-                        is StreamConnectionState.Reconnecting -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(CardAmber),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.status_reconnecting, conn.attempt),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = CardAmber,
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = stringResource(R.string.hint_tap_for_controls),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f),
-                            )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                    ) {
+                        // Subtle bottom pull-up handle
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.42f)),
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (val conn = state.connectionState) {
+                                is StreamConnectionState.Live -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(LiveCrimson),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    LiveElapsedText(liveState = conn)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "· ${stringResource(R.string.hint_live_bottom_reveal)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                    )
+                                }
+                                is StreamConnectionState.Reconnecting -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(CardAmber),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.status_reconnecting, conn.attempt),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CardAmber,
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = stringResource(R.string.hint_tap_for_controls),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -326,7 +365,25 @@ fun MinimalistHudLayer(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(onHideHud) {
+                        var cumulativeDown = 0f
+                        var triggered = false
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                cumulativeDown = 0f
+                                triggered = false
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDown += dragAmount
+                                if (!triggered && cumulativeDown > 34f) {
+                                    triggered = true
+                                    onHideHud()
+                                }
+                            },
+                        )
+                    },
             ) {
                 // Moved here: Only Pantalla Eco & Ajustes pills (clean & clutter-free!)
                 Row(

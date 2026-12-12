@@ -75,7 +75,6 @@ import com.example.model.StreamConnectionState
 import com.example.model.TeamInfo
 import com.example.ui.theme.StudioSansFont
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 // Exact 2024-26 UEFA Champions League broadcast palette sampled pixel-for-pixel from reference clips
 private val UclStarballRoyal = Color(0xFF0A24EE)
@@ -165,19 +164,22 @@ fun BroadcastOverlayLayer(
                     }
                 }
             }
-        }
 
-        // 4. Flush Bottom-Right airy "REPETICIÓN" Broadcast Tag
-        AnimatedVisibility(
-            visible = match.isReplayActive,
-            enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
-            exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = 18.dp)
-                .testTag("replay_corner_badge"),
-        ) {
-            ReplayCornerBadge()
+            // 4. Bottom-Left airy "REPETICIÓN" Broadcast Tag (aligned with Scoreboard, shows Home Emblem on home goals)
+            AnimatedVisibility(
+                visible = match.isReplayActive,
+                enter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(170)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 4.dp)
+                    .testTag("replay_corner_badge"),
+            ) {
+                ReplayCornerBadge(
+                    homeTeamLogoUri = match.home.logoUri,
+                    showHomeEmblem = match.lastReplayIsHomeGoal,
+                )
+            }
         }
 
         // 5. Full-Bleed Style-Driven Replay Transition Wipe
@@ -231,8 +233,15 @@ fun EspnBroadcastWatermark(
     }
 }
 
+private fun easeOutCubic(t: Float): Float {
+    val inv = 1f - t.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
+}
+
 /**
- * Exact UEFA Champions League Match-Start Card Overlay matching the reference broadcast graphic.
+ * Exact UEFA Champions League Match-Start Card Overlay engineered for locked 60/120fps:
+ * Uses a single unified timeline Animatable read strictly inside graphicsLayer & Canvas draw lambdas
+ * so ZERO Compose recompositions happen during the entire 5-second animation.
  */
 @Composable
 fun ChampionsMatchIntroOverlay(
@@ -241,50 +250,14 @@ fun ChampionsMatchIntroOverlay(
     away: TeamInfo,
     modifier: Modifier = Modifier,
 ) {
-    val cardAlpha = remember(intro.id) { Animatable(0f) }
-    val cardScale = remember(intro.id) { Animatable(0.90f) }
-    val bgDriftScale = remember(intro.id) { Animatable(1.00f) }
-    val uclLogoProgress = remember(intro.id) { Animatable(0f) }
-    val crestsProgress = remember(intro.id) { Animatable(0f) }
-    val textsProgress = remember(intro.id) { Animatable(0f) }
-    val sheenProgress = remember(intro.id) { Animatable(0f) }
+    val elapsedMs = remember(intro.id) { Animatable(0f) }
 
     LaunchedEffect(intro.id) {
-        launch {
-            cardAlpha.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
-        }
-        launch {
-            cardScale.animateTo(1f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
-        }
-        launch {
-            sheenProgress.animateTo(1f, tween(durationMillis = 680, easing = FastOutSlowInEasing))
-        }
-        launch {
-            delay(80L)
-            uclLogoProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
-        }
-        launch {
-            delay(150L)
-            crestsProgress.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
-        }
-        launch {
-            delay(250L)
-            textsProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
-        }
-        launch {
-            bgDriftScale.animateTo(1.045f, tween(durationMillis = 4_900, easing = LinearEasing))
-        }
-
-        delay(4_420L)
-
-        sheenProgress.snapTo(0f)
-        launch {
-            sheenProgress.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
-        }
-        launch {
-            cardScale.animateTo(1.045f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
-        }
-        cardAlpha.animateTo(0f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+        elapsedMs.snapTo(0f)
+        elapsedMs.animateTo(
+            targetValue = 5_000f,
+            animationSpec = tween(durationMillis = 5_000, easing = LinearEasing),
+        )
     }
 
     BoxWithConstraints(
@@ -296,15 +269,26 @@ fun ChampionsMatchIntroOverlay(
         val cardHeight = targetW / 1.48f
         val scaleFactor = (cardHeight / 280.dp).coerceIn(0.65f, 1.65f)
         val slideOffsetPx = with(LocalDensity.current) { (26.dp * scaleFactor).toPx() }
+        val stadiumLiftPx = with(LocalDensity.current) { (10.dp * scaleFactor).toPx() }
+        val crestSize = cardHeight * 0.365f
+        val nameFontSp = (14.5f * scaleFactor).sp
 
         Box(
             modifier = Modifier
                 .width(targetW)
                 .height(cardHeight)
                 .graphicsLayer {
-                    alpha = cardAlpha.value
-                    scaleX = cardScale.value
-                    scaleY = cardScale.value
+                    val t = elapsedMs.value
+                    val inAlpha = easeOutCubic(t / 460f)
+                    val outAlpha = if (t > 4_420f) 1f - easeOutCubic((t - 4_420f) / 520f) else 1f
+                    alpha = (inAlpha * outAlpha).coerceIn(0f, 1f)
+                    val s = when {
+                        t < 520f -> 0.90f + 0.10f * easeOutCubic(t / 520f)
+                        t > 4_420f -> 1.0f + 0.045f * easeOutCubic((t - 4_420f) / 540f)
+                        else -> 1.0f
+                    }
+                    scaleX = s
+                    scaleY = s
                 }
                 .background(UclStarballRoyal)
                 .clipToBounds(),
@@ -316,12 +300,12 @@ fun ChampionsMatchIntroOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = bgDriftScale.value
-                        scaleY = bgDriftScale.value
+                        val drift = 1.00f + 0.045f * (elapsedMs.value / 4_900f).coerceIn(0f, 1f)
+                        scaleX = drift
+                        scaleY = drift
                     },
             )
 
-            val uclP = uclLogoProgress.value
             Image(
                 painter = painterResource(id = R.drawable.ic_ucl_full_logo),
                 contentDescription = null,
@@ -331,16 +315,13 @@ fun ChampionsMatchIntroOverlay(
                     .padding(top = cardHeight * 0.085f)
                     .height(cardHeight * 0.275f)
                     .graphicsLayer {
+                        val uclP = easeOutCubic((elapsedMs.value - 80f) / 420f)
                         alpha = uclP
-                        scaleX = 0.88f + 0.12f * uclP
-                        scaleY = 0.88f + 0.12f * uclP
+                        val s = 0.88f + 0.12f * uclP
+                        scaleX = s
+                        scaleY = s
                     },
             )
-
-            val crestP = crestsProgress.value
-            val textP = textsProgress.value
-            val crestSize = cardHeight * 0.365f
-            val nameFontSp = (14.5f * scaleFactor).sp
 
             Row(
                 verticalAlignment = Alignment.Top,
@@ -359,6 +340,7 @@ fun ChampionsMatchIntroOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .graphicsLayer {
+                            val crestP = easeOutCubic((elapsedMs.value - 140f) / 450f)
                             alpha = crestP
                             translationX = -(1f - crestP) * slideOffsetPx
                         },
@@ -380,7 +362,9 @@ fun ChampionsMatchIntroOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp)
-                            .alpha(textP),
+                            .graphicsLayer {
+                                alpha = easeOutCubic((elapsedMs.value - 240f) / 400f)
+                            },
                     )
                 }
 
@@ -391,6 +375,7 @@ fun ChampionsMatchIntroOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .graphicsLayer {
+                            val crestP = easeOutCubic((elapsedMs.value - 140f) / 450f)
                             alpha = crestP
                             translationX = (1f - crestP) * slideOffsetPx
                         },
@@ -412,7 +397,9 @@ fun ChampionsMatchIntroOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp)
-                            .alpha(textP),
+                            .graphicsLayer {
+                                alpha = easeOutCubic((elapsedMs.value - 240f) / 400f)
+                            },
                     )
                 }
             }
@@ -434,33 +421,39 @@ fun ChampionsMatchIntroOverlay(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = cardHeight * 0.115f, start = 20.dp, end = 20.dp)
                         .graphicsLayer {
+                            val textP = easeOutCubic((elapsedMs.value - 240f) / 400f)
                             alpha = textP
-                            translationY = (1f - textP) * 10f
+                            translationY = (1f - textP) * stadiumLiftPx
                         },
                 )
             }
 
-            val sp = sheenProgress.value
-            if (sp > 0.01f && sp < 0.99f) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandW = size.width * 0.55f
-                    val startX = -bandW + (size.width + bandW * 1.4f) * sp
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                UclIntroSheenCyan.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.28f),
-                                UclIntroSheenLime.copy(alpha = 0.18f),
-                                Color.Transparent,
-                            ),
-                            startX = startX,
-                            endX = startX + bandW,
-                        ),
-                        topLeft = Offset.Zero,
-                        size = size,
-                    )
+            // Broadcast light sheen rendered strictly inside Draw phase (zero recompositions)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val t = elapsedMs.value
+                val sp = when {
+                    t < 680f -> easeOutCubic(t / 680f)
+                    t in 4_420f..4_940f -> easeOutCubic((t - 4_420f) / 520f)
+                    else -> -1f
                 }
+                if (sp <= 0.01f || sp >= 0.99f) return@Canvas
+                val bandW = size.width * 0.55f
+                val startX = -bandW + (size.width + bandW * 1.4f) * sp
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            UclIntroSheenCyan.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.28f),
+                            UclIntroSheenLime.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        ),
+                        startX = startX,
+                        endX = startX + bandW,
+                    ),
+                    topLeft = Offset.Zero,
+                    size = size,
+                )
             }
         }
     }

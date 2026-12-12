@@ -108,8 +108,8 @@ data class MatchState(
     val home: TeamInfo = TeamInfo(
         name = "Sueños de Niñez FC",
         abbreviation = "SDN",
-        colorArgb = 0xFF00E676L,
-        secondaryColorArgb = 0xFFF8FAFCL,
+        colorArgb = 0xFF15803DL,
+        secondaryColorArgb = 0xFF111418L,
     ),
     val away: TeamInfo = TeamInfo(
         name = "Rival",
@@ -123,6 +123,7 @@ data class MatchState(
     val activeGoalBanner: GoalBanner? = null,
     val activeMatchIntro: MatchIntroBanner? = null,
     val isReplayActive: Boolean = false,
+    val lastReplayIsHomeGoal: Boolean = false,
 ) {
     fun formattedClock(): String {
         val minutes = elapsedSeconds / 60
@@ -141,7 +142,6 @@ data class OverlayConfig(
     val graphicsPack: GraphicsPack = GraphicsPack.CHAMPIONS,
     val showScoreboard: Boolean = true,
     val goalAudioEnabled: Boolean = true,
-    val goalAudioVolume: Float = 0.85f,
     val goalAudioClips: List<GoalAudioClip> = emptyList(),
     val goalReplayEnabled: Boolean = true,
     val goalReplayDurationSec: Int = 12,

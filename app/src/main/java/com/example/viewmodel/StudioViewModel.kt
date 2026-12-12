@@ -112,6 +112,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 repository.markDefaultHomeEmblemSeeded()
             }
 
+            if (!saved.defaultHomeColorsSeeded) {
+                var home = hydratedMatch.home
+                var colorsChanged = false
+                if (home.colorArgb == 0xFF00E676L) {
+                    home = home.copy(colorArgb = 0xFF15803DL)
+                    colorsChanged = true
+                }
+                if (home.secondaryColorArgb == 0xFFF8FAFCL) {
+                    home = home.copy(secondaryColorArgb = 0xFF111418L)
+                    colorsChanged = true
+                }
+                if (colorsChanged) {
+                    hydratedMatch = hydratedMatch.copy(home = home)
+                    repository.saveMatchConfig(hydratedMatch)
+                }
+                repository.markDefaultHomeColorsSeeded()
+            }
+
             val unseededDefaults = DEFAULT_GOAL_AUDIOS.filter { it.id !in saved.seededDefaultAudioIds }
             if (unseededDefaults.isNotEmpty()) {
                 val existingIds = hydratedOverlay.goalAudioClips.mapTo(mutableSetOf()) { it.id }
@@ -215,14 +233,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- HUD & Zoom ---
 
+    fun showHudControls() {
+        _uiState.update { it.copy(hudVisible = true) }
+        scheduleHudAutoHideIfLive()
+    }
+
+    fun hideHudControls() {
+        hudAutoHideJob?.cancel()
+        _uiState.update { it.copy(hudVisible = false) }
+    }
+
     fun toggleHudVisibility() {
-        val next = !_uiState.value.hudVisible
-        _uiState.update { it.copy(hudVisible = next) }
-        if (next) {
-            scheduleHudAutoHideIfLive()
-        } else {
-            hudAutoHideJob?.cancel()
-        }
+        if (_uiState.value.hudVisible) hideHudControls() else showHudControls()
     }
 
     fun registerHudInteraction() {
@@ -433,25 +455,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 durationMs = 2_450L,
             )
 
-            // Play a random configured goal audio clip independently of phone volume AND mix directly into live stream
+            // Play a random configured goal audio clip synced to the phone's volume AND mix into live stream
             val overlay = currentState.overlay
             if (overlay.goalAudioEnabled && overlay.goalAudioClips.isNotEmpty()) {
-                val chosenFile = goalAudioPlayer.playRandom(overlay.goalAudioClips, overlay.goalAudioVolume)
+                val chosenFile = goalAudioPlayer.playRandom(overlay.goalAudioClips)
                 if (chosenFile != null) {
-                    broadcastEngine.triggerLiveGoalAudio(chosenFile, overlay.goalAudioVolume)
+                    broadcastEngine.triggerLiveGoalAudio(
+                        file = chosenFile,
+                        volume = goalAudioPlayer.currentPhoneVolumeRatio(),
+                    )
                 }
             }
 
             // Launch automatic 10-15s instant goal replay preceded by exact Champions League transition wipe
             if (overlay.goalReplayEnabled && !match.isReplayActive) {
-                scheduleInstantGoalReplay(overlay.goalReplayDurationSec)
+                scheduleInstantGoalReplay(overlay.goalReplayDurationSec, isHomeGoal = isHome)
             }
         } else {
             pushOverlayToEncoder()
         }
     }
 
-    private fun scheduleInstantGoalReplay(durationSec: Int) {
+    private fun scheduleInstantGoalReplay(durationSec: Int, isHomeGoal: Boolean) {
         replayOrchestrationJob?.cancel()
         replayOrchestrationJob = viewModelScope.launch {
             // Brief capture window (1.1s) after +1 so the ball impact & initial celebration are cleanly included
@@ -484,7 +509,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             _uiState.update {
                 it.copy(
-                    match = it.match.copy(isReplayActive = true),
+                    match = it.match.copy(
+                        isReplayActive = true,
+                        lastReplayIsHomeGoal = isHomeGoal,
+                    ),
                     replayPlaybackState = ReplayPlaybackState.PlayingMp4(
                         id = replayId,
                         filePath = mp4File.absolutePath,
@@ -558,7 +586,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 previewReplayRecorder.setPaused(false)
                 _uiState.update {
                     it.copy(
-                        match = it.match.copy(isReplayActive = false),
+                        match = it.match.copy(
+                            isReplayActive = false,
+                            lastReplayIsHomeGoal = false,
+                        ),
                         replayPlaybackState = ReplayPlaybackState.Idle,
                     )
                 }
@@ -581,7 +612,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         previewReplayRecorder.setPaused(false)
         _uiState.update {
             it.copy(
-                match = it.match.copy(isReplayActive = false),
+                match = it.match.copy(
+                    isReplayActive = false,
+                    lastReplayIsHomeGoal = false,
+                ),
                 replayPlaybackState = ReplayPlaybackState.Idle,
                 replayTransition = null,
             )
@@ -711,6 +745,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     activeGoalBanner = null,
                     activeMatchIntro = null,
                     isReplayActive = false,
+                    lastReplayIsHomeGoal = false,
                 ),
             )
         }
@@ -834,15 +869,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         updateOverlay { it.copy(goalAudioEnabled = enabled) }
     }
 
-    fun updateGoalAudioVolume(volume: Float) {
-        val clamped = volume.coerceIn(0f, 1f)
-        goalAudioPlayer.updateVolume(clamped)
-        broadcastEngine.setGoalAudioVolume(clamped)
-        updateOverlay { it.copy(goalAudioVolume = clamped) }
-    }
-
     fun togglePreviewGoalAudio(clip: GoalAudioClip) {
-        goalAudioPlayer.togglePreview(clip, _uiState.value.overlay.goalAudioVolume)
+        goalAudioPlayer.togglePreview(clip)
     }
 
     fun updateOverlay(transform: (OverlayConfig) -> OverlayConfig) {

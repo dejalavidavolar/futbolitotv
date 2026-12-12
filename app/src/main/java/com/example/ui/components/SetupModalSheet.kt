@@ -44,9 +44,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
@@ -73,8 +70,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -104,7 +99,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import kotlin.math.roundToInt
 import com.example.R
 import com.example.model.ConnectionTestState
 import com.example.model.GoalAudioClip
@@ -169,7 +163,6 @@ fun SetupModalSheet(
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
-    onUpdateGoalAudioVolume: (Float) -> Unit,
     onAddGoalAudioClips: (List<Uri>) -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
@@ -438,7 +431,6 @@ fun SetupModalSheet(
                                 onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
                                 onSelectGoalReplayDuration = onSelectGoalReplayDuration,
                                 onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
-                                onUpdateGoalAudioVolume = onUpdateGoalAudioVolume,
                                 onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                                 onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
                                 onRemoveGoalAudioClip = onRemoveGoalAudioClip,
@@ -858,7 +850,6 @@ private fun GraphicsSetupTabContent(
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
-    onUpdateGoalAudioVolume: (Float) -> Unit,
     onPickGoalAudios: () -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
@@ -1062,78 +1053,6 @@ private fun GraphicsSetupTabContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = SoftSilver,
             )
-
-            // Independent Goal Audio Volume Control (overrides device volume & mixes into live stream)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = ObsidianBlack,
-                border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val volPercent = (overlay.goalAudioVolume.coerceIn(0f, 1f) * 100f).roundToInt()
-                val volumeIcon = when {
-                    volPercent == 0 -> Icons.AutoMirrored.Filled.VolumeOff
-                    volPercent < 50 -> Icons.AutoMirrored.Filled.VolumeDown
-                    else -> Icons.AutoMirrored.Filled.VolumeUp
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = volumeIcon,
-                            contentDescription = null,
-                            tint = if (volPercent == 0) MutedSlate else PitchEmerald,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.label_goal_audio_volume),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = PitchEmerald.copy(alpha = 0.16f),
-                        ) {
-                            Text(
-                                text = "$volPercent%",
-                                fontFamily = TelemetryMonoFont,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PitchEmerald,
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    .testTag("goal_audio_volume_percent"),
-                            )
-                        }
-                    }
-                    Slider(
-                        value = overlay.goalAudioVolume.coerceIn(0f, 1f),
-                        onValueChange = onUpdateGoalAudioVolume,
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = PitchEmerald,
-                            activeTrackColor = PitchEmerald,
-                            inactiveTrackColor = SlateOutline.copy(alpha = 0.5f),
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("goal_audio_volume_slider"),
-                    )
-                    Text(
-                        text = stringResource(R.string.subtitle_goal_audio_volume),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MutedSlate,
-                    )
-                }
-            }
 
             OutlinedButton(
                 onClick = onPickGoalAudios,

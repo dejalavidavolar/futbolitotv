@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,12 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -28,11 +32,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.ReplayTransitionEvent
 import com.example.ui.theme.StudioSansFont
@@ -44,7 +51,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Exact 2024-26 UEFA Champions League Starball Replay Transition palette sampled from attached G1 clip
+// Exact 2024-26 UEFA Champions League Starball Replay Transition palette
 private val UclStarDeepCobalt = Color(0xFF0616C9)
 private val UclStarElectricBlue = Color(0xFF0E2CF8)
 private val UclStarBrightCobalt = Color(0xFF1A58FF)
@@ -67,40 +74,30 @@ private data class Vec3(val x: Float, val y: Float, val z: Float) {
         val len = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
         return Vec3(x / len, y / len, z / len)
     }
-
     fun rotateX(rad: Float): Vec3 {
         val c = cos(rad)
         val s = sin(rad)
         return Vec3(x, y * c - z * s, y * s + z * c)
     }
-
-    fun rotateY(rad: Float): Vec3 {
-        val c = cos(rad)
-        val s = sin(rad)
-        return Vec3(x * c + z * s, y, -x * s + z * c)
-    }
-
-    fun rotateZ(rad: Float): Vec3 {
-        val c = cos(rad)
-        val s = sin(rad)
-        return Vec3(x * c - y * s, x * s + y * c, z)
-    }
 }
 
-private data class SphericalStar(
-    val center: Vec3,
-    val contour: List<Vec3>,
+private class FlatSphericalStar(
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val contourX: FloatArray,
+    val contourY: FloatArray,
+    val contourZ: FloatArray,
 )
 
 /**
- * Exact 3D icosahedral geometry of the official UEFA Champions League Starball:
- * 12 curved 5-pointed stars mapped onto a unit sphere whose tips meet tip-to-tip
- * around 20 transparent curved pentagon windows.
+ * Exact 3D icosahedral geometry of the UEFA Champions League Starball flattened into
+ * primitive FloatArrays (20 vertices/star) for zero-allocation 60/120fps matrix projection.
  */
 private object UclStarballGeometry {
-    val stars: List<SphericalStar> by lazy { buildStars() }
+    val stars: Array<FlatSphericalStar> by lazy { buildStars() }
 
-    private fun buildStars(): List<SphericalStar> {
+    private fun buildStars(): Array<FlatSphericalStar> {
         val phi = ((1.0 + sqrt(5.0)) / 2.0).toFloat()
         val rawVerts = listOf(
             Vec3(0f, 1f, phi),
@@ -120,7 +117,8 @@ private object UclStarballGeometry {
         val alignX = atan2(1f, phi)
         val verts = rawVerts.map { it.rotateX(alignX) }
 
-        return verts.mapIndexed { idx, center ->
+        return Array(verts.size) { idx ->
+            val center = verts[idx]
             val neighbors = verts.filterIndexed { j, v -> j != idx && v.dot(center) > 0.40f }
             val ref = if (abs(center.x) < 0.8f) Vec3(1f, 0f, 0f) else Vec3(0f, 1f, 0f)
             val u = center.cross(ref).normalize()
@@ -138,27 +136,41 @@ private object UclStarballGeometry {
                 keyPoints.add(valley)
             }
 
-            val subdivPerEdge = 4
-            val contour = ArrayList<Vec3>(10 * subdivPerEdge)
+            val subdivPerEdge = 2
+            val totalPts = 10 * subdivPerEdge
+            val xs = FloatArray(totalPts)
+            val ys = FloatArray(totalPts)
+            val zs = FloatArray(totalPts)
+            var out = 0
             for (k in 0 until 10) {
                 val a = keyPoints[k]
                 val b = keyPoints[(k + 1) % 10]
                 for (step in 0 until subdivPerEdge) {
                     val t = step.toFloat() / subdivPerEdge.toFloat()
-                    contour.add((a * (1f - t) + b * t).normalize())
+                    val p = (a * (1f - t) + b * t).normalize()
+                    xs[out] = p.x
+                    ys[out] = p.y
+                    zs[out] = p.z
+                    out++
                 }
             }
-            SphericalStar(center = center, contour = contour)
+            FlatSphericalStar(
+                cx = center.x,
+                cy = center.y,
+                cz = center.z,
+                contourX = xs,
+                contourY = ys,
+                contourZ = zs,
+            )
         }
     }
 }
 
 /**
- * Pixel-exact clone of the attached 2024-26 UEFA Champions League Replay Transition (G1 Frames 29-36):
- * A translucent electric cobalt-blue 3D spherical UEFA Starball with razor-thin luminous
- * neon lime-green & electric cyan contours enters from the upper-right, expands dynamically
- * across the full screen with transparent windows revealing the live feed, and sweeps
- * diagonally past the camera toward the bottom-right right across the Live <-> Replay cut.
+ * Silky 60/120fps 3D spherical UEFA Champions League Starball Replay Transition:
+ * - Reads progress.value strictly inside Canvas Draw phase (0 Compose recompositions per frame!)
+ * - Precomputes one 3x3 rotation matrix per frame (0 per-vertex sin/cos calls)
+ * - Pools all Path & sort arrays (0 per-frame geometry allocations)
  */
 @Composable
 fun ChampionsReplayTransitionOverlay(
@@ -178,61 +190,67 @@ fun ChampionsReplayTransitionOverlay(
         )
     }
 
-    val p = progress.value
-    if (p <= 0.005f || p >= 0.995f) return
-
     val stars = remember { UclStarballGeometry.stars }
-
-    // Exact G1 camera-pass trajectory:
-    // Enters from upper-right (p=0..0.28), fills screen centered (p~0.38),
-    // then zooms dramatically past camera lens shifting diagonally toward bottom-right (p=0.50..1.0)
-    val scale = when {
-        p < 0.42f -> {
-            val t = (p / 0.42f).coerceIn(0f, 1f)
-            0.46f + 0.72f * (1f - (1f - t) * (1f - t))
-        }
-        else -> {
-            val t = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
-            1.18f + 3.40f * (t * t)
-        }
-    }
-
-    // Center drift matching G1: upper-right entry -> center sweep -> diagonal lower-right pass-through
-    val centerXFraction = when {
-        p < 0.35f -> {
-            val t = (p / 0.35f).coerceIn(0f, 1f)
-            0.66f - 0.16f * t
-        }
-        else -> {
-            val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            0.50f + 0.24f * (t * t)
-        }
-    }
-    val centerYFraction = when {
-        p < 0.35f -> {
-            val t = (p / 0.35f).coerceIn(0f, 1f)
-            0.46f + 0.04f * t
-        }
-        else -> {
-            val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            0.50f + 0.28f * (t * t)
-        }
-    }
-
-    // Crisp translucent presence matching G1 Frames 29-35 (fast fade-in, solid translucency, crisp exit)
-    val starballAlpha = when {
-        p < 0.12f -> (p / 0.12f).coerceIn(0f, 1f)
-        p <= 0.78f -> 1f
-        else -> ((1f - p) / 0.22f).coerceIn(0f, 1f)
-    }
-
-    // Smooth 3D rotation matching G1's diagonal star sweep
-    val yawRad = ((-16f + 44f * p) * PI / 180.0).toFloat()
-    val pitchRad = ((12f - 24f * p) * PI / 180.0).toFloat()
-    val rollRad = ((-10f + 32f * p) * PI / 180.0).toFloat()
+    val starPaths = remember { Array(12) { Path() } }
+    val sphereClip = remember { Path() }
+    val drawOrder = remember { IntArray(12) }
+    val depths = remember { FloatArray(12) }
 
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val p = progress.value
+            if (p <= 0.005f || p >= 0.995f) return@Canvas
+
+            val scale = if (p < 0.42f) {
+                val t = (p / 0.42f).coerceIn(0f, 1f)
+                0.46f + 0.72f * (1f - (1f - t) * (1f - t))
+            } else {
+                val t = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                1.18f + 3.40f * (t * t)
+            }
+
+            val centerXFraction = if (p < 0.35f) {
+                0.66f - 0.16f * (p / 0.35f).coerceIn(0f, 1f)
+            } else {
+                val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                0.50f + 0.24f * (t * t)
+            }
+            val centerYFraction = if (p < 0.35f) {
+                0.46f + 0.04f * (p / 0.35f).coerceIn(0f, 1f)
+            } else {
+                val t = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                0.50f + 0.28f * (t * t)
+            }
+
+            val starballAlpha = when {
+                p < 0.12f -> (p / 0.12f).coerceIn(0f, 1f)
+                p <= 0.78f -> 1f
+                else -> ((1f - p) / 0.22f).coerceIn(0f, 1f)
+            }
+
+            // Precompute combined 3x3 rotation matrix R = Rz(roll) * Rx(pitch) * Ry(yaw) once per frame
+            val yawRad = ((-16f + 44f * p) * PI / 180.0).toFloat()
+            val pitchRad = ((12f - 24f * p) * PI / 180.0).toFloat()
+            val rollRad = ((-10f + 32f * p) * PI / 180.0).toFloat()
+
+            val cyA = cos(yawRad)
+            val syA = sin(yawRad)
+            val cxA = cos(pitchRad)
+            val sxA = sin(pitchRad)
+            val czA = cos(rollRad)
+            val szA = sin(rollRad)
+
+            // Ry -> Rx -> Rz exact composition matching rotateY().rotateX().rotateZ()
+            val m00 = czA * cyA + szA * sxA * syA
+            val m01 = -szA * cxA
+            val m02 = czA * syA - szA * sxA * cyA
+            val m10 = szA * cyA - czA * sxA * syA
+            val m11 = czA * cxA
+            val m12 = szA * syA + czA * sxA * cyA
+            val m20 = -cxA * syA
+            val m21 = sxA
+            val m22 = cxA * cyA
+
             val cx = size.width * centerXFraction
             val cy = size.height * centerYFraction
             val baseRadius = size.height * 0.56f * scale
@@ -241,7 +259,6 @@ fun ChampionsReplayTransitionOverlay(
             val apparentRadius = camDist / sqrt(camDist * camDist - 1f)
             val clipRadius = baseRadius * apparentRadius
 
-            // Pure translucent electric cobalt -> royal blue gradient (NO purple/pink — exact match to G1!)
             val gradStart = Offset(cx - clipRadius * 0.85f, cy - clipRadius * 0.55f)
             val gradEnd = Offset(cx + clipRadius * 0.85f, cy + clipRadius * 0.65f)
             val blueBodyBrush = Brush.linearGradient(
@@ -254,8 +271,6 @@ fun ChampionsReplayTransitionOverlay(
                 start = gradStart,
                 end = gradEnd,
             )
-
-            // Signature luminous neon lime-green -> emerald -> electric cyan thin contour brush (exact match to G1!)
             val limeCyanRimBrush = Brush.linearGradient(
                 colorStops = arrayOf(
                     0.00f to UclStarCyanHighlight.copy(alpha = 0.90f * starballAlpha),
@@ -266,7 +281,6 @@ fun ChampionsReplayTransitionOverlay(
                 start = gradStart,
                 end = gradEnd,
             )
-
             val rimGlowBrush = Brush.linearGradient(
                 colorStops = arrayOf(
                     0.00f to UclStarCyanHighlight.copy(alpha = 0.38f * starballAlpha),
@@ -277,81 +291,95 @@ fun ChampionsReplayTransitionOverlay(
                 end = gradEnd,
             )
 
-            val sphereClip = Path().apply {
-                addOval(
-                    Rect(
-                        left = cx - clipRadius,
-                        top = cy - clipRadius,
-                        right = cx + clipRadius,
-                        bottom = cy + clipRadius,
-                    ),
-                )
-            }
+            // Zero-allocation matrix projection & depth sort
+            var visibleCount = 0
+            for (i in stars.indices) {
+                val star = stars[i]
+                val rcz = m20 * star.cx + m21 * star.cy + m22 * star.cz
+                if (rcz < -0.18f) continue
 
-            // Transform & depth-sort visible front-hemisphere stars
-            val projectedStars = stars.mapNotNull { star ->
-                val rc = star.center.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
-                if (rc.z < -0.18f) return@mapNotNull null
-                val path = Path()
-                star.contour.forEachIndexed { idx, pt ->
-                    val rp = pt.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
+                val path = starPaths[i]
+                path.reset()
+                val xs = star.contourX
+                val ys = star.contourY
+                val zs = star.contourZ
+                for (idx in xs.indices) {
+                    val vx = xs[idx]
+                    val vy = ys[idx]
+                    val vz = zs[idx]
+                    val rx = m00 * vx + m01 * vy + m02 * vz
+                    val ry = m10 * vx + m11 * vy + m12 * vz
+                    val rz = m20 * vx + m21 * vy + m22 * vz
+
                     val sx: Float
                     val sy: Float
-                    if (rp.z >= zHorizon) {
-                        val factor = (camDist / (camDist - rp.z)) * baseRadius
-                        sx = cx + rp.x * factor
-                        sy = cy + rp.y * factor
+                    if (rz >= zHorizon) {
+                        val factor = (camDist / (camDist - rz)) * baseRadius
+                        sx = cx + rx * factor
+                        sy = cy + ry * factor
                     } else {
-                        val xyLen = hypot(rp.x, rp.y).coerceAtLeast(1e-5f)
-                        val overR = clipRadius * (1.03f + (zHorizon - rp.z) * 0.42f)
-                        sx = cx + (rp.x / xyLen) * overR
-                        sy = cy + (rp.y / xyLen) * overR
+                        val xyLen = hypot(rx, ry).coerceAtLeast(1e-5f)
+                        val overR = clipRadius * (1.03f + (zHorizon - rz) * 0.42f)
+                        sx = cx + (rx / xyLen) * overR
+                        sy = cy + (ry / xyLen) * overR
                     }
                     if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
                 }
                 path.close()
-                rc.z to path
-            }.sortedBy { it.first }
+                drawOrder[visibleCount] = i
+                depths[visibleCount] = rcz
+                visibleCount++
+            }
+
+            for (i in 1 until visibleCount) {
+                val keyIdx = drawOrder[i]
+                val keyZ = depths[i]
+                var j = i - 1
+                while (j >= 0 && depths[j] > keyZ) {
+                    drawOrder[j + 1] = drawOrder[j]
+                    depths[j + 1] = depths[j]
+                    j--
+                }
+                drawOrder[j + 1] = keyIdx
+                depths[j + 1] = keyZ
+            }
+
+            sphereClip.reset()
+            sphereClip.addOval(
+                Rect(
+                    left = cx - clipRadius,
+                    top = cy - clipRadius,
+                    right = cx + clipRadius,
+                    bottom = cy + clipRadius,
+                ),
+            )
+
+            val specularBrush = Brush.radialGradient(
+                colors = listOf(
+                    UclStarCyanHighlight.copy(alpha = 0.20f * starballAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(cx - clipRadius * 0.18f, cy - clipRadius * 0.24f),
+                radius = (clipRadius * 0.78f).coerceAtLeast(1f),
+            )
 
             clipPath(sphereClip) {
                 val thinStrokePx = (1.65.dp.toPx() * (0.85f + 0.32f * scale.coerceAtMost(2.4f)))
                 val auraStrokePx = thinStrokePx * 2.8f
+                val auraStroke = Stroke(width = auraStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                val rimStroke = Stroke(width = thinStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
 
-                projectedStars.forEach { (centerZ, starPath) ->
-                    // 1. Translucent electric cobalt-royal blue glass body
-                    drawPath(
-                        path = starPath,
-                        brush = blueBodyBrush,
-                    )
+                for (k in 0 until visibleCount) {
+                    val starIdx = drawOrder[k]
+                    val centerZ = depths[k]
+                    val starPath = starPaths[starIdx]
 
-                    // 2. Subtle cyan-blue specular facet highlight on front-facing stars
+                    drawPath(path = starPath, brush = blueBodyBrush)
                     if (centerZ > 0.22f) {
-                        drawPath(
-                            path = starPath,
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    UclStarCyanHighlight.copy(alpha = 0.22f * starballAlpha * centerZ),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(cx - clipRadius * 0.18f, cy - clipRadius * 0.24f),
-                                radius = clipRadius * 0.78f,
-                            ),
-                        )
+                        drawPath(path = starPath, brush = specularBrush)
                     }
-
-                    // 3. Soft neon-lime & cyan outer contour glow
-                    drawPath(
-                        path = starPath,
-                        brush = rimGlowBrush,
-                        style = Stroke(width = auraStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round),
-                    )
-
-                    // 4. Razor-sharp neon lime-green & cyan contour outline (signature G1 detail!)
-                    drawPath(
-                        path = starPath,
-                        brush = limeCyanRimBrush,
-                        style = Stroke(width = thinStrokePx, join = StrokeJoin.Round, cap = StrokeCap.Round),
-                    )
+                    drawPath(path = starPath, brush = rimGlowBrush, style = auraStroke)
+                    drawPath(path = starPath, brush = limeCyanRimBrush, style = rimStroke)
                 }
             }
         }
@@ -359,106 +387,143 @@ fun ChampionsReplayTransitionOverlay(
 }
 
 /**
- * Light, airy, unobtrusive flush-right frosted glass "REPETICIÓN" tag harmonized with the
- * 2024-26 electric cobalt-blue & neon-lime/cyan UEFA Champions League aesthetic.
+ * Clean, modern Bottom-Left "REPETICIÓN" broadcast tag harmonized with the Champions aesthetic.
+ * When a home-team goal replay plays ([showHomeEmblem] == true and [homeTeamLogoUri] is present),
+ * the circular home club emblem joins seamlessly on the left of the translucent frosted-cobalt ribbon.
  */
 @Composable
-fun ReplayCornerBadge(modifier: Modifier = Modifier) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.height(25.dp),
+fun ReplayCornerBadge(
+    homeTeamLogoUri: String? = null,
+    showHomeEmblem: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val hasEmblem = showHomeEmblem && !homeTeamLogoUri.isNullOrBlank()
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier,
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            val slant = 8.dp.toPx()
-
-            val badgePath = Path().apply {
-                moveTo(slant, 0f)
-                lineTo(w, 0f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
+        if (hasEmblem) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xD6040A4E))
+                    .border(
+                        width = 1.4.dp,
+                        color = Color.White.copy(alpha = 0.90f),
+                        shape = CircleShape,
+                    )
+                    .testTag("replay_home_emblem"),
+            ) {
+                AsyncImage(
+                    model = homeTeamLogoUri,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape),
+                )
             }
-
-            // Light airy royal-cobalt frosted glass fill (~46% opacity)
-            drawPath(
-                path = badgePath,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0x74040C6B),
-                        Color(0x7A0918A8),
-                        Color(0x7206128A),
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h),
-                ),
-            )
-
-            // Delicate translucent neon-lime -> cyan 1dp crystal hairline
-            val borderPath = Path().apply {
-                moveTo(w, 0.5.dp.toPx())
-                lineTo(slant, 0.5.dp.toPx())
-                lineTo(0.75.dp.toPx(), h - 0.5.dp.toPx())
-                lineTo(w, h - 0.5.dp.toPx())
-            }
-            drawPath(
-                path = borderPath,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        UclStarNeonLime.copy(alpha = 0.68f),
-                        UclStarCyanHighlight.copy(alpha = 0.60f),
-                        UclStarBrightCobalt.copy(alpha = 0.55f),
-                    ),
-                ),
-                style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Miter, cap = StrokeCap.Butt),
-            )
+            Spacer(modifier = Modifier.width(6.dp))
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 12.dp, end = 10.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.height(26.dp),
         ) {
-            // Subtle miniature 5-pointed star outline
-            Canvas(modifier = Modifier.size(10.dp)) {
-                val rOuter = size.minDimension * 0.48f
-                val rInner = rOuter * 0.45f
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val starPath = Path().apply {
-                    for (i in 0 until 10) {
-                        val r = if (i % 2 == 0) rOuter else rInner
-                        val angle = (-90.0 + i * 36.0) * PI / 180.0
-                        val px = cx + (cos(angle) * r).toFloat()
-                        val py = cy + (sin(angle) * r).toFloat()
-                        if (i == 0) moveTo(px, py) else lineTo(px, py)
-                    }
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val slant = 8.dp.toPx()
+
+                // Sleek left-aligned broadcast ribbon with signature Champions right slant
+                val badgePath = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(w, 0f)
+                    lineTo(w - slant, h)
+                    lineTo(0f, h)
+                    close()
+                }
+
+                drawPath(
+                    path = badgePath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0x80040C6B),
+                            Color(0x880918A8),
+                            Color(0x7C06128A),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h),
+                    ),
+                )
+
+                val strokePx = 1.dp.toPx()
+                val half = strokePx / 2f
+                val borderPath = Path().apply {
+                    moveTo(half, half)
+                    lineTo(w - half, half)
+                    lineTo(w - slant - half, h - half)
+                    lineTo(half, h - half)
                     close()
                 }
                 drawPath(
-                    path = starPath,
-                    color = UclStarNeonLime.copy(alpha = 0.34f),
-                )
-                drawPath(
-                    path = starPath,
-                    color = Color.White.copy(alpha = 0.84f),
-                    style = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round),
+                    path = borderPath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            UclStarBrightCobalt.copy(alpha = 0.62f),
+                            UclStarCyanHighlight.copy(alpha = 0.68f),
+                            UclStarNeonLime.copy(alpha = 0.78f),
+                        ),
+                    ),
+                    style = Stroke(width = strokePx, join = StrokeJoin.Miter, cap = StrokeCap.Butt),
                 )
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 10.dp, end = 15.dp),
+            ) {
+                // Miniature 5-pointed Champions star icon
+                Canvas(modifier = Modifier.size(10.dp)) {
+                    val rOuter = size.minDimension * 0.48f
+                    val rInner = rOuter * 0.45f
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val starPath = Path().apply {
+                        for (i in 0 until 10) {
+                            val r = if (i % 2 == 0) rOuter else rInner
+                            val angle = (-90.0 + i * 36.0) * PI / 180.0
+                            val px = cx + (cos(angle) * r).toFloat()
+                            val py = cy + (sin(angle) * r).toFloat()
+                            if (i == 0) moveTo(px, py) else lineTo(px, py)
+                        }
+                        close()
+                    }
+                    drawPath(path = starPath, color = UclStarNeonLime.copy(alpha = 0.36f))
+                    drawPath(
+                        path = starPath,
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                }
 
-            Text(
-                text = stringResource(R.string.badge_replay),
-                color = Color.White.copy(alpha = 0.88f),
-                style = TextStyle(
-                    fontFamily = StudioSansFont,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.5.sp,
-                    letterSpacing = 1.5.sp,
-                ),
-                maxLines = 1,
-            )
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Text(
+                    text = stringResource(R.string.badge_replay),
+                    color = Color.White.copy(alpha = 0.92f),
+                    style = TextStyle(
+                        fontFamily = StudioSansFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.5.sp,
+                        letterSpacing = 1.5.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

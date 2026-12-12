@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -31,6 +30,7 @@ data class PersistedStudioConfig(
     val streamSettings: StreamSettings,
     val seededDefaultAudioIds: Set<String> = emptySet(),
     val defaultHomeEmblemSeeded: Boolean = false,
+    val defaultHomeColorsSeeded: Boolean = false,
 )
 
 class StudioPreferencesRepository(private val context: Context) {
@@ -42,6 +42,7 @@ class StudioPreferencesRepository(private val context: Context) {
         val HOME_SECONDARY_COLOR = longPreferencesKey("home_secondary_color")
         val HOME_LOGO = stringPreferencesKey("home_logo")
         val DEFAULT_HOME_EMBLEM_SEEDED = booleanPreferencesKey("default_home_emblem_seeded")
+        val DEFAULT_HOME_COLORS_SEEDED = booleanPreferencesKey("default_home_colors_seeded")
         val AWAY_NAME = stringPreferencesKey("away_name")
         val AWAY_ABBR = stringPreferencesKey("away_abbr")
         val AWAY_COLOR = longPreferencesKey("away_color")
@@ -52,7 +53,6 @@ class StudioPreferencesRepository(private val context: Context) {
         val GRAPHICS_PACK = stringPreferencesKey("graphics_pack")
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
         val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
-        val GOAL_AUDIO_VOLUME = floatPreferencesKey("goal_audio_volume")
         val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
         val SEEDED_DEFAULT_AUDIO_IDS = stringSetPreferencesKey("seeded_default_audio_ids")
         val GOAL_REPLAY_ENABLED = booleanPreferencesKey("goal_replay_enabled")
@@ -72,8 +72,8 @@ class StudioPreferencesRepository(private val context: Context) {
         val home = TeamInfo(
             name = prefs[Keys.HOME_NAME] ?: "Sueños de Niñez FC",
             abbreviation = prefs[Keys.HOME_ABBR] ?: "SDN",
-            colorArgb = prefs[Keys.HOME_COLOR] ?: 0xFF00E676L,
-            secondaryColorArgb = prefs[Keys.HOME_SECONDARY_COLOR] ?: 0xFFF8FAFCL,
+            colorArgb = prefs[Keys.HOME_COLOR] ?: 0xFF15803DL,
+            secondaryColorArgb = prefs[Keys.HOME_SECONDARY_COLOR] ?: 0xFF111418L,
             logoUri = homeLogo,
         )
         val away = TeamInfo(
@@ -102,7 +102,6 @@ class StudioPreferencesRepository(private val context: Context) {
                 graphicsPack = pack,
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
                 goalAudioEnabled = prefs[Keys.GOAL_AUDIO_ENABLED] ?: true,
-                goalAudioVolume = (prefs[Keys.GOAL_AUDIO_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
                 goalAudioClips = audioClips,
                 goalReplayEnabled = prefs[Keys.GOAL_REPLAY_ENABLED] ?: true,
                 goalReplayDurationSec = (prefs[Keys.GOAL_REPLAY_DURATION_SEC] ?: 12).coerceIn(10, 15),
@@ -115,6 +114,7 @@ class StudioPreferencesRepository(private val context: Context) {
             ),
             seededDefaultAudioIds = prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS].orEmpty(),
             defaultHomeEmblemSeeded = prefs[Keys.DEFAULT_HOME_EMBLEM_SEEDED] ?: false,
+            defaultHomeColorsSeeded = prefs[Keys.DEFAULT_HOME_COLORS_SEEDED] ?: false,
         )
     }
 
@@ -174,7 +174,6 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.GRAPHICS_PACK] = overlay.graphicsPack.name
             prefs[Keys.SHOW_SCOREBOARD] = overlay.showScoreboard
             prefs[Keys.GOAL_AUDIO_ENABLED] = overlay.goalAudioEnabled
-            prefs[Keys.GOAL_AUDIO_VOLUME] = overlay.goalAudioVolume.coerceIn(0f, 1f)
             prefs[Keys.GOAL_AUDIO_CLIPS_JSON] = serializeGoalAudioClips(overlay.goalAudioClips)
             prefs[Keys.GOAL_REPLAY_ENABLED] = overlay.goalReplayEnabled
             prefs[Keys.GOAL_REPLAY_DURATION_SEC] = overlay.goalReplayDurationSec
@@ -201,6 +200,12 @@ class StudioPreferencesRepository(private val context: Context) {
     suspend fun markDefaultHomeEmblemSeeded() {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_HOME_EMBLEM_SEEDED] = true
+        }
+    }
+
+    suspend fun markDefaultHomeColorsSeeded() {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_HOME_COLORS_SEEDED] = true
         }
     }
 }

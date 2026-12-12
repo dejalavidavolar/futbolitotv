@@ -24,7 +24,8 @@
     <string name="action_remove_logo">Quitar</string>
 
     <!-- HUD hints & Eco mode -->
-    <string name="hint_tap_for_controls">Toca la pantalla para mostrar controles</string>
+    <string name="hint_tap_for_controls">Toca o desliza aquí para controles</string>
+    <string name="hint_live_bottom_reveal">Desliza o toca aquí</string>
     <string name="eco_mode_title">Modo Pantalla Eco</string>
 
     <!-- Goal alert -->
@@ -68,9 +69,7 @@
     <!-- Goal audio settings -->
     <string name="section_goal_audios">Audios de gol</string>
     <string name="label_goal_audio_enabled">Sonido aleatorio al anotar un gol</string>
-    <string name="subtitle_goal_audios">Se reproducirá uno al azar cada vez que cualquiera de los equipos sume un gol.</string>
-    <string name="label_goal_audio_volume">Volumen del audio de gol</string>
-    <string name="subtitle_goal_audio_volume">Independiente del volumen del teléfono (también suena en la transmisión).</string>
+    <string name="subtitle_goal_audios">Se reproducirá uno al azar cada vez que cualquiera de los equipos sume un gol (usa el volumen del teléfono).</string>
     <string name="action_add_goal_audios">Agregar audios</string>
     <string name="empty_goal_audios">Aún no hay audios agregados. Puedes subir varios MP3, WAV o M4A.</string>
     <string name="action_play_audio">Probar audio</string>

@@ -147,6 +147,7 @@ class OverlayBitmapRenderer(
     private val scratchRect = Rect()
     private val scratchRectF = RectF()
     private val scratchDstRectF = RectF()
+    private val scratchFitRectF = RectF()
     private val scratchClipPath = Path()
     private val starballPaths = Array(12) { Path() }
     private val starballDrawOrder = IntArray(12)
@@ -162,7 +163,7 @@ class OverlayBitmapRenderer(
     private val colGoalBarOuterBlue = Color.parseColor("#FF0610BD")
     private val colGoalBarCenterBlue = Color.parseColor("#FF0B22E8")
 
-    private val starballStars: List<SphericalStar3D> = buildStarballGeometry()
+    private val starballStars: Array<FlatStar3D> = buildStarballGeometry()
 
     /**
      * Returns true whenever a real-time broadcast animation is active and needs per-frame rendering
@@ -198,7 +199,7 @@ class OverlayBitmapRenderer(
                     drawAnimatedChampionsMatchIntroCard(intro, match.home, match.away, nowElapsedMs)
                 }
                 if (match.isReplayActive) {
-                    drawReplayCornerBadge()
+                    drawReplayCornerBadge(match, margin)
                 }
                 replayTransition?.let { event ->
                     drawChampionsStarballTransition(event, nowElapsedMs)
@@ -214,92 +215,124 @@ class OverlayBitmapRenderer(
         val left = (width - margin - logoW - 4f * baseScale).roundToInt().toFloat()
         val top = (margin + 4f * baseScale).roundToInt().toFloat()
         val shadowOffset = (1.5f * baseScale).coerceAtLeast(1f)
-        val src = Rect(0, 0, logo.width, logo.height)
+        scratchRect.set(0, 0, logo.width, logo.height)
 
-        canvas.drawBitmap(
-            logo,
-            src,
-            RectF(left + shadowOffset, top + shadowOffset, left + logoW + shadowOffset, top + logoH + shadowOffset),
-            espnShadowPaint,
+        scratchDstRectF.set(
+            left + shadowOffset,
+            top + shadowOffset,
+            left + logoW + shadowOffset,
+            top + logoH + shadowOffset,
         )
-        canvas.drawBitmap(
-            logo,
-            src,
-            RectF(left, top, left + logoW, top + logoH),
-            espnWhitePaint,
-        )
+        canvas.drawBitmap(logo, scratchRect, scratchDstRectF, espnShadowPaint)
+
+        scratchDstRectF.set(left, top, left + logoW, top + logoH)
+        canvas.drawBitmap(logo, scratchRect, scratchDstRectF, espnWhitePaint)
     }
 
-    private fun drawReplayCornerBadge() {
-        val badgeW = (186f * baseScale).roundToInt().toFloat()
-        val badgeH = (36f * baseScale).roundToInt().toFloat()
+    private fun drawReplayCornerBadge(match: MatchState, margin: Float) {
+        val badgeH = (38f * baseScale).roundToInt().toFloat()
+        val badgeW = (182f * baseScale).roundToInt().toFloat()
         val slant = 12f * baseScale
-        val left = width - badgeW
-        val bottom = (height - 24f * baseScale).roundToInt().toFloat()
+        val bottom = (height - margin).roundToInt().toFloat()
         val top = bottom - badgeH
+        var ribbonLeft = margin
 
-        val badgePath = Path().apply {
-            moveTo(left + slant, top)
-            lineTo(width.toFloat(), top)
-            lineTo(width.toFloat(), bottom)
-            lineTo(left, bottom)
-            close()
+        // Show circular home club emblem smoothly beside the REPETICIÓN badge on home-team goal replays
+        val homeEmblemBmp = if (match.lastReplayIsHomeGoal) {
+            loadCachedLocalBitmap(match.home.logoUri)
+        } else {
+            null
+        }
+        if (homeEmblemBmp != null) {
+            val circleDiameter = (50f * baseScale).roundToInt().toFloat()
+            val radius = circleDiameter / 2f
+            val cx = margin + radius
+            val cy = top + badgeH / 2f
+
+            fillPaint.shader = null
+            fillPaint.color = Color.parseColor("#D6040A4E")
+            canvas.drawCircle(cx, cy, radius, fillPaint)
+
+            val innerR = radius * 0.78f
+            scratchClipPath.reset()
+            scratchClipPath.addCircle(cx, cy, innerR, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(scratchClipPath)
+            scratchDstRectF.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+            drawBitmapFit(homeEmblemBmp, scratchDstRectF)
+            canvas.restore()
+
+            strokePaint.shader = null
+            strokePaint.color = Color.parseColor("#E6FFFFFF")
+            strokePaint.strokeWidth = 2.0f * baseScale
+            canvas.drawCircle(cx, cy, radius - 1f * baseScale, strokePaint)
+
+            ribbonLeft = margin + circleDiameter + 9f * baseScale
         }
 
+        val ribbonRight = ribbonLeft + badgeW
+        scratchPath.reset()
+        scratchPath.moveTo(ribbonLeft, top)
+        scratchPath.lineTo(ribbonRight, top)
+        scratchPath.lineTo(ribbonRight - slant, bottom)
+        scratchPath.lineTo(ribbonLeft, bottom)
+        scratchPath.close()
+
         fillPaint.shader = LinearGradient(
-            left, top, width.toFloat(), bottom,
+            ribbonLeft, top, ribbonRight, bottom,
             intArrayOf(
                 Color.parseColor("#88040C6B"),
-                Color.parseColor("#900918A8"),
-                Color.parseColor("#8406128A"),
+                Color.parseColor("#920918A8"),
+                Color.parseColor("#8606128A"),
             ),
             null,
             Shader.TileMode.CLAMP,
         )
-        canvas.drawPath(badgePath, fillPaint)
+        canvas.drawPath(scratchPath, fillPaint)
         fillPaint.shader = null
 
-        val borderPath = Path().apply {
-            moveTo(width.toFloat(), top + 1f * baseScale)
-            lineTo(left + slant, top + 1f * baseScale)
-            lineTo(left + 1f * baseScale, bottom - 1f * baseScale)
-            lineTo(width.toFloat(), bottom - 1f * baseScale)
-        }
+        val halfStroke = 0.8f * baseScale
+        scratchClipPath.reset()
+        scratchClipPath.moveTo(ribbonLeft + halfStroke, top + halfStroke)
+        scratchClipPath.lineTo(ribbonRight - halfStroke, top + halfStroke)
+        scratchClipPath.lineTo(ribbonRight - slant - halfStroke, bottom - halfStroke)
+        scratchClipPath.lineTo(ribbonLeft + halfStroke, bottom - halfStroke)
+        scratchClipPath.close()
+
         strokePaint.shader = LinearGradient(
-            left, top, width.toFloat(), top,
+            ribbonLeft, top, ribbonRight, top,
             intArrayOf(
-                Color.parseColor("#C27AF53B"),
-                Color.parseColor("#B02CC8FF"),
-                Color.parseColor("#991A58FF"),
+                Color.parseColor("#A01A58FF"),
+                Color.parseColor("#B42CC8FF"),
+                Color.parseColor("#CC7AF53B"),
             ),
             null,
             Shader.TileMode.CLAMP,
         )
         strokePaint.strokeWidth = 1.6f * baseScale
-        canvas.drawPath(borderPath, strokePaint)
+        canvas.drawPath(scratchClipPath, strokePaint)
         strokePaint.shader = null
 
-        val starCx = left + slant + 15f * baseScale
+        val starCx = ribbonLeft + 21f * baseScale
         val starCy = top + badgeH / 2f
-        val rOuter = 7.8f * baseScale
+        val rOuter = 7.6f * baseScale
         val rInner = rOuter * 0.45f
-        val starPath = Path().apply {
-            for (i in 0 until 10) {
-                val r = if (i % 2 == 0) rOuter else rInner
-                val angle = Math.toRadians(-90.0 + i * 36.0)
-                val px = starCx + (cos(angle) * r).toFloat()
-                val py = starCy + (sin(angle) * r).toFloat()
-                if (i == 0) moveTo(px, py) else lineTo(px, py)
-            }
-            close()
+        scratchPath.reset()
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) rOuter else rInner
+            val angle = Math.toRadians(-90.0 + i * 36.0)
+            val px = starCx + (cos(angle) * r).toFloat()
+            val py = starCy + (sin(angle) * r).toFloat()
+            if (i == 0) scratchPath.moveTo(px, py) else scratchPath.lineTo(px, py)
         }
+        scratchPath.close()
         fillPaint.color = Color.parseColor("#667AF53B")
-        canvas.drawPath(starPath, fillPaint)
-        strokePaint.color = Color.parseColor("#E6FFFFFF")
+        canvas.drawPath(scratchPath, fillPaint)
+        strokePaint.color = Color.parseColor("#E8FFFFFF")
         strokePaint.strokeWidth = 1.3f * baseScale
-        canvas.drawPath(starPath, strokePaint)
+        canvas.drawPath(scratchPath, strokePaint)
 
-        textMedium.color = Color.parseColor("#F0FFFFFF")
+        textMedium.color = Color.parseColor("#F2FFFFFF")
         textMedium.textSize = 15.5f * baseScale
         textMedium.letterSpacing = 0.09f
         textMedium.textAlign = Paint.Align.LEFT
@@ -904,34 +937,58 @@ class OverlayBitmapRenderer(
             Shader.TileMode.CLAMP,
         )
 
-        // Zero-allocation pooled projection & painter's-algorithm depth sort for locked 60fps Starball wipe
+        // Precompute combined 3x3 rotation matrix R = Rz(roll) * Rx(pitch) * Ry(yaw) once per frame
+        val cyA = cos(yawRad)
+        val syA = sin(yawRad)
+        val cxA = cos(pitchRad)
+        val sxA = sin(pitchRad)
+        val czA = cos(rollRad)
+        val szA = sin(rollRad)
+        val m00 = czA * cyA + szA * sxA * syA
+        val m01 = -szA * cxA
+        val m02 = czA * syA - szA * sxA * cyA
+        val m10 = szA * cyA - czA * sxA * syA
+        val m11 = czA * cxA
+        val m12 = szA * syA + czA * sxA * cyA
+        val m20 = -cxA * syA
+        val m21 = sxA
+        val m22 = cxA * cyA
+
+        // Zero-allocation matrix projection & painter's-algorithm depth sort for locked 60fps Starball wipe
         var visibleCount = 0
         for (i in starballStars.indices) {
             val star = starballStars[i]
-            val rc = star.center.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
-            if (rc.z < -0.18f) continue
+            val rcz = m20 * star.cx + m21 * star.cy + m22 * star.cz
+            if (rcz < -0.18f) continue
             val path = starballPaths[i]
             path.reset()
-            val contour = star.contour
-            for (idx in contour.indices) {
-                val rp = contour[idx].rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
+            val xs = star.contourX
+            val ys = star.contourY
+            val zs = star.contourZ
+            for (idx in xs.indices) {
+                val vx = xs[idx]
+                val vy = ys[idx]
+                val vz = zs[idx]
+                val rx = m00 * vx + m01 * vy + m02 * vz
+                val ry = m10 * vx + m11 * vy + m12 * vz
+                val rz = m20 * vx + m21 * vy + m22 * vz
                 val sx: Float
                 val sy: Float
-                if (rp.z >= zHorizon) {
-                    val factor = (camDist / (camDist - rp.z)) * baseRadius
-                    sx = cx + rp.x * factor
-                    sy = cy + rp.y * factor
+                if (rz >= zHorizon) {
+                    val factor = (camDist / (camDist - rz)) * baseRadius
+                    sx = cx + rx * factor
+                    sy = cy + ry * factor
                 } else {
-                    val xyLen = hypot(rp.x, rp.y).coerceAtLeast(1e-5f)
-                    val overR = clipRadius * (1.03f + (zHorizon - rp.z) * 0.42f)
-                    sx = cx + (rp.x / xyLen) * overR
-                    sy = cy + (rp.y / xyLen) * overR
+                    val xyLen = hypot(rx, ry).coerceAtLeast(1e-5f)
+                    val overR = clipRadius * (1.03f + (zHorizon - rz) * 0.42f)
+                    sx = cx + (rx / xyLen) * overR
+                    sy = cy + (ry / xyLen) * overR
                 }
                 if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
             }
             path.close()
             starballDrawOrder[visibleCount] = i
-            starballDepths[visibleCount] = rc.z
+            starballDepths[visibleCount] = rcz
             visibleCount++
         }
         // Insertion sort (<= 12 elements, zero allocations)
@@ -1062,12 +1119,9 @@ class OverlayBitmapRenderer(
         val drawH = bh * ratio
         val left = bounds.centerX() - drawW / 2f
         val top = bounds.centerY() - drawH / 2f
-        canvas.drawBitmap(
-            bmp,
-            Rect(0, 0, bmp.width, bmp.height),
-            RectF(left, top, left + drawW, top + drawH),
-            bitmapPaint,
-        )
+        scratchRect.set(0, 0, bmp.width, bmp.height)
+        scratchFitRectF.set(left, top, left + drawW, top + drawH)
+        canvas.drawBitmap(bmp, scratchRect, scratchFitRectF, bitmapPaint)
     }
 
     private fun loadCachedLocalBitmap(uriString: String?): Bitmap? {
@@ -1147,12 +1201,16 @@ class OverlayBitmapRenderer(
         }
     }
 
-    private data class SphericalStar3D(
-        val center: Vec3D,
-        val contour: List<Vec3D>,
+    private class FlatStar3D(
+        val cx: Float,
+        val cy: Float,
+        val cz: Float,
+        val contourX: FloatArray,
+        val contourY: FloatArray,
+        val contourZ: FloatArray,
     )
 
-    private fun buildStarballGeometry(): List<SphericalStar3D> {
+    private fun buildStarballGeometry(): Array<FlatStar3D> {
         val phi = ((1.0 + sqrt(5.0)) / 2.0).toFloat()
         val rawVerts = listOf(
             Vec3D(0f, 1f, phi),
@@ -1172,7 +1230,8 @@ class OverlayBitmapRenderer(
         val alignX = atan2(1f, phi)
         val verts = rawVerts.map { it.rotateX(alignX) }
 
-        return verts.mapIndexed { idx, center ->
+        return Array(verts.size) { idx ->
+            val center = verts[idx]
             val neighbors = verts.filterIndexed { j, v -> j != idx && v.dot(center) > 0.40f }
             val ref = if (abs(center.x) < 0.8f) Vec3D(1f, 0f, 0f) else Vec3D(0f, 1f, 0f)
             val u = center.cross(ref).normalize()
@@ -1190,17 +1249,32 @@ class OverlayBitmapRenderer(
                 keyPoints.add(valley)
             }
 
-            val subdivPerEdge = 4
-            val contour = ArrayList<Vec3D>(10 * subdivPerEdge)
+            val subdivPerEdge = 2
+            val totalPts = 10 * subdivPerEdge
+            val xs = FloatArray(totalPts)
+            val ys = FloatArray(totalPts)
+            val zs = FloatArray(totalPts)
+            var out = 0
             for (k in 0 until 10) {
                 val a = keyPoints[k]
                 val b = keyPoints[(k + 1) % 10]
                 for (step in 0 until subdivPerEdge) {
                     val t = step.toFloat() / subdivPerEdge.toFloat()
-                    contour.add((a * (1f - t) + b * t).normalize())
+                    val pt = (a * (1f - t) + b * t).normalize()
+                    xs[out] = pt.x
+                    ys[out] = pt.y
+                    zs[out] = pt.z
+                    out++
                 }
             }
-            SphericalStar3D(center = center, contour = contour)
+            FlatStar3D(
+                cx = center.x,
+                cy = center.y,
+                cz = center.z,
+                contourX = xs,
+                contourY = ys,
+                contourZ = zs,
+            )
         }
     }
 }
