@@ -190,7 +190,9 @@ class LocalDeviceVideoRecorder(
     fun writeAudioSample(data: ByteArray, ptsUs: Long, flags: Int) {
         synchronized(lock) {
             if (!active || !muxerStarted || audioTrackIndex < 0 || !hasReceivedVideoKeyFrame) return
-            if (audioBasePtsUs < 0L) audioBasePtsUs = ptsUs
+            if (audioBasePtsUs < 0L) {
+                audioBasePtsUs = if (videoBasePtsUs >= 0L && ptsUs >= videoBasePtsUs) videoBasePtsUs else ptsUs
+            }
             var normPts = (ptsUs - audioBasePtsUs).coerceAtLeast(0L)
             if (normPts <= lastAudioPtsUs) normPts = lastAudioPtsUs + 1_000L
             lastAudioPtsUs = normPts

@@ -48,6 +48,7 @@ class StudioPreferencesRepository(private val context: Context) {
         val GRAPHICS_PACK = stringPreferencesKey("graphics_pack")
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
         val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
+        val GOAL_AUDIO_VOLUME = floatPreferencesKey("goal_audio_volume")
         val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
         val GOAL_REPLAY_ENABLED = booleanPreferencesKey("goal_replay_enabled")
         val GOAL_REPLAY_DURATION_SEC = intPreferencesKey("goal_replay_duration_sec")
@@ -96,6 +97,7 @@ class StudioPreferencesRepository(private val context: Context) {
                 graphicsPack = pack,
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
                 goalAudioEnabled = prefs[Keys.GOAL_AUDIO_ENABLED] ?: true,
+                goalAudioVolume = (prefs[Keys.GOAL_AUDIO_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
                 goalAudioClips = audioClips,
                 goalReplayEnabled = prefs[Keys.GOAL_REPLAY_ENABLED] ?: true,
                 goalReplayDurationSec = (prefs[Keys.GOAL_REPLAY_DURATION_SEC] ?: 12).coerceIn(10, 15),
@@ -165,6 +167,7 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.GRAPHICS_PACK] = overlay.graphicsPack.name
             prefs[Keys.SHOW_SCOREBOARD] = overlay.showScoreboard
             prefs[Keys.GOAL_AUDIO_ENABLED] = overlay.goalAudioEnabled
+            prefs[Keys.GOAL_AUDIO_VOLUME] = overlay.goalAudioVolume.coerceIn(0f, 1f)
             prefs[Keys.GOAL_AUDIO_CLIPS_JSON] = serializeGoalAudioClips(overlay.goalAudioClips)
             prefs[Keys.GOAL_REPLAY_ENABLED] = overlay.goalReplayEnabled
             prefs[Keys.GOAL_REPLAY_DURATION_SEC] = overlay.goalReplayDurationSec

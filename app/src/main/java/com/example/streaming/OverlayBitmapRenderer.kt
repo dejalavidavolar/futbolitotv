@@ -76,19 +76,35 @@ class OverlayBitmapRenderer(
         }
     }.getOrNull()
 
-    private val introBgLazy = lazy {
-        runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.img_ucl_match_intro_bg)
-        }.getOrNull()
-    }
-    private val introBgBitmap: Bitmap? get() = introBgLazy.value
+    private val introCardH = height * 0.78f
+    private val introCardW = minOf(width * 0.68f, introCardH * 1.48f)
 
-    private val uclFullLogoLazy = lazy {
-        runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_full_logo)
-        }.getOrNull()
-    }
-    private val uclFullLogoBitmap: Bitmap? get() = uclFullLogoLazy.value
+    // Pre-decoded & pre-scaled at pipeline init so the Match Intro starts at locked 60fps with zero first-frame decode hitch
+    private val introBgBitmap: Bitmap? = runCatching {
+        val raw = BitmapFactory.decodeResource(context.resources, R.drawable.img_ucl_match_intro_bg) ?: return@runCatching null
+        val targetW = (introCardW * 1.06f).roundToInt().coerceAtLeast(64)
+        val targetH = (introCardH * 1.06f).roundToInt().coerceAtLeast(64)
+        if (raw.width > targetW || raw.height > targetH) {
+            Bitmap.createScaledBitmap(raw, targetW, targetH, true).also { scaled ->
+                if (scaled !== raw) raw.recycle()
+            }
+        } else {
+            raw
+        }
+    }.getOrNull()
+
+    private val uclFullLogoBitmap: Bitmap? = runCatching {
+        val raw = BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_full_logo) ?: return@runCatching null
+        val targetH = (introCardH * 0.30f).roundToInt().coerceAtLeast(32)
+        val targetW = (targetH * (raw.width.toFloat() / raw.height.toFloat().coerceAtLeast(1f))).roundToInt().coerceAtLeast(32)
+        if (raw.width > targetW * 2 || raw.height > targetH * 2) {
+            Bitmap.createScaledBitmap(raw, targetW, targetH, true).also { scaled ->
+                if (scaled !== raw) raw.recycle()
+            }
+        } else {
+            raw
+        }
+    }.getOrNull()
 
     private val bitmapCache = mutableMapOf<String, Bitmap?>()
 
@@ -128,8 +144,13 @@ class OverlayBitmapRenderer(
 
     // Reusable paths & scratch rects to avoid per-frame allocations at 60fps
     private val scratchPath = Path()
+    private val scratchRect = Rect()
     private val scratchRectF = RectF()
+    private val scratchDstRectF = RectF()
     private val scratchClipPath = Path()
+    private val starballPaths = Array(12) { Path() }
+    private val starballDrawOrder = IntArray(12)
+    private val starballDepths = FloatArray(12)
 
     // Exact 2024-26 UEFA Champions League reference palette
     private val colStarballRoyal = Color.parseColor("#FF0A24EE")
@@ -141,7 +162,7 @@ class OverlayBitmapRenderer(
     private val colGoalBarOuterBlue = Color.parseColor("#FF0610BD")
     private val colGoalBarCenterBlue = Color.parseColor("#FF0B22E8")
 
-    private val starballStars: List<SphericalStar3D> by lazy { buildStarballGeometry() }
+    private val starballStars: List<SphericalStar3D> = buildStarballGeometry()
 
     /**
      * Returns true whenever a real-time broadcast animation is active and needs per-frame rendering
@@ -326,31 +347,39 @@ class OverlayBitmapRenderer(
             else -> -1f
         }
 
-        val cardH = height * 0.78f
-        val cardW = minOf(width * 0.68f, cardH * 1.48f)
+        val cardH = introCardH
+        val cardW = introCardW
         val left = (width - cardW) / 2f
         val top = (height - cardH) / 2f
-        val cardRect = RectF(left, top, left + cardW, top + cardH)
+        scratchRectF.set(left, top, left + cardW, top + cardH)
 
-        val saveLayerId = canvas.saveLayerAlpha(cardRect, (cardAlpha * 255f).roundToInt().coerceIn(0, 255))
+        // Zero-allocation direct alpha rendering (eliminates two ~6MB saveLayerAlpha offscreen copies per frame!)
         canvas.save()
         canvas.scale(cardScale, cardScale, width / 2f, height / 2f)
-        canvas.clipRect(cardRect)
+        canvas.clipRect(scratchRectF)
 
-        // Drifting background
+        val bgAlphaInt = (cardAlpha * 255f).roundToInt().coerceIn(0, 255)
+
+        // Drifting pre-scaled background
         introBgBitmap?.let { bg ->
             canvas.save()
-            canvas.scale(bgDriftScale, bgDriftScale, cardRect.centerX(), cardRect.centerY())
-            canvas.drawBitmap(bg, Rect(0, 0, bg.width, bg.height), cardRect, bitmapPaint)
+            canvas.scale(bgDriftScale, bgDriftScale, scratchRectF.centerX(), scratchRectF.centerY())
+            bitmapPaint.alpha = bgAlphaInt
+            scratchRect.set(0, 0, bg.width, bg.height)
+            canvas.drawBitmap(bg, scratchRect, scratchRectF, bitmapPaint)
+            bitmapPaint.alpha = 255
             canvas.restore()
         } ?: run {
             fillPaint.shader = null
             fillPaint.color = colStarballRoyal
-            canvas.drawRect(cardRect, fillPaint)
+            fillPaint.alpha = bgAlphaInt
+            canvas.drawRect(scratchRectF, fillPaint)
+            fillPaint.alpha = 255
         }
 
         // Staggered UCL full logo
-        if (uclLogoP > 0.01f) {
+        val logoAlpha = (uclLogoP * cardAlpha * 255f).roundToInt().coerceIn(0, 255)
+        if (logoAlpha > 2) {
             uclFullLogoBitmap?.let { logo ->
                 val logoH = cardH * 0.275f
                 val logoW = logoH * (logo.width.toFloat() / logo.height.toFloat().coerceAtLeast(1f))
@@ -359,35 +388,31 @@ class OverlayBitmapRenderer(
                 val logoScale = 0.88f + 0.12f * uclLogoP
                 canvas.save()
                 canvas.scale(logoScale, logoScale, logoLeft + logoW / 2f, logoTop + logoH / 2f)
-                bitmapPaint.alpha = (uclLogoP * 255f).roundToInt().coerceIn(0, 255)
-                canvas.drawBitmap(
-                    logo,
-                    Rect(0, 0, logo.width, logo.height),
-                    RectF(logoLeft, logoTop, logoLeft + logoW, logoTop + logoH),
-                    bitmapPaint,
-                )
+                bitmapPaint.alpha = logoAlpha
+                scratchRect.set(0, 0, logo.width, logo.height)
+                scratchDstRectF.set(logoLeft, logoTop, logoLeft + logoW, logoTop + logoH)
+                canvas.drawBitmap(logo, scratchRect, scratchDstRectF, bitmapPaint)
                 bitmapPaint.alpha = 255
                 canvas.restore()
             }
         }
 
-        // Staggered sliding team crests
+        // Staggered sliding team crests (direct alpha, zero saveLayer)
         val crestSize = cardH * 0.365f
         val crestTop = top + cardH * 0.21f
         val slideOffset = 42f * baseScale * (1f - crestP)
         val homeCenterX = left + cardW * 0.285f - slideOffset
         val awayCenterX = left + cardW * 0.715f + slideOffset
+        val crestAlpha = (crestP * cardAlpha * 255f).roundToInt().coerceIn(0, 255)
 
-        if (crestP > 0.01f) {
-            val crestLayer = canvas.saveLayerAlpha(cardRect, (crestP * 255f).roundToInt().coerceIn(0, 255))
-            drawIntroTeamCrest(home, homeCenterX, crestTop + crestSize / 2f, crestSize)
-            drawIntroTeamCrest(away, awayCenterX, crestTop + crestSize / 2f, crestSize)
-            canvas.restoreToCount(crestLayer)
+        if (crestAlpha > 2) {
+            drawIntroTeamCrest(home, homeCenterX, crestTop + crestSize / 2f, crestSize, crestAlpha)
+            drawIntroTeamCrest(away, awayCenterX, crestTop + crestSize / 2f, crestSize, crestAlpha)
         }
 
         // Team names & stadium name
-        if (textP > 0.01f) {
-            val textAlpha = (textP * 255f).roundToInt().coerceIn(0, 255)
+        val textAlpha = (textP * cardAlpha * 255f).roundToInt().coerceIn(0, 255)
+        if (textAlpha > 2) {
             val nameY = crestTop + crestSize + cardH * 0.095f
             textMedium.color = Color.argb(textAlpha, 255, 255, 255)
             textMedium.textSize = cardH * 0.056f
@@ -411,20 +436,19 @@ class OverlayBitmapRenderer(
                 startX, top, startX + bandW, top,
                 intArrayOf(
                     Color.TRANSPARENT,
-                    Color.argb(56, 44, 229, 255),
-                    Color.argb(72, 255, 255, 255),
-                    Color.argb(46, 122, 247, 60),
+                    Color.argb((56 * cardAlpha).roundToInt(), 44, 229, 255),
+                    Color.argb((72 * cardAlpha).roundToInt(), 255, 255, 255),
+                    Color.argb((46 * cardAlpha).roundToInt(), 122, 247, 60),
                     Color.TRANSPARENT,
                 ),
                 null,
                 Shader.TileMode.CLAMP,
             )
-            canvas.drawRect(cardRect, fillPaint)
+            canvas.drawRect(scratchRectF, fillPaint)
             fillPaint.shader = null
         }
 
         canvas.restore()
-        canvas.restoreToCount(saveLayerId)
     }
 
     private fun drawIntroTeamCrest(
@@ -432,10 +456,14 @@ class OverlayBitmapRenderer(
         cx: Float,
         cy: Float,
         size: Float,
+        alphaInt: Int,
     ) {
         val bmp = loadCachedLocalBitmap(team.logoUri)
         if (bmp != null) {
-            drawBitmapFit(bmp, RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f))
+            bitmapPaint.alpha = alphaInt
+            scratchDstRectF.set(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
+            drawBitmapFit(bmp, scratchDstRectF)
+            bitmapPaint.alpha = 255
         } else {
             val r = size * 0.46f
             fillPaint.shader = LinearGradient(
@@ -444,21 +472,25 @@ class OverlayBitmapRenderer(
                 null,
                 Shader.TileMode.CLAMP,
             )
+            fillPaint.alpha = alphaInt
             canvas.drawCircle(cx, cy, r, fillPaint)
             fillPaint.shader = null
 
-            strokePaint.color = Color.WHITE
+            strokePaint.color = Color.argb(alphaInt, 255, 255, 255)
             strokePaint.strokeWidth = size * 0.03f
             canvas.drawCircle(cx, cy, r, strokePaint)
 
             fillPaint.color = colScoreCenterNavy
+            fillPaint.alpha = alphaInt
             canvas.drawCircle(cx, cy, r * 0.72f, fillPaint)
+            fillPaint.alpha = 255
 
-            textBold.color = Color.WHITE
+            textBold.color = Color.argb(alphaInt, 255, 255, 255)
             textBold.textSize = size * 0.24f
             textBold.textAlign = Paint.Align.CENTER
             val baseY = cy - (textBold.descent() + textBold.ascent()) / 2f
             canvas.drawText(team.abbreviation.take(3).uppercase(), cx, baseY, textBold)
+            textBold.color = Color.WHITE
         }
     }
 
@@ -872,12 +904,17 @@ class OverlayBitmapRenderer(
             Shader.TileMode.CLAMP,
         )
 
-        val projected = starballStars.mapNotNull { star ->
+        // Zero-allocation pooled projection & painter's-algorithm depth sort for locked 60fps Starball wipe
+        var visibleCount = 0
+        for (i in starballStars.indices) {
+            val star = starballStars[i]
             val rc = star.center.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
-            if (rc.z < -0.18f) return@mapNotNull null
-            val path = Path()
-            star.contour.forEachIndexed { idx, pt ->
-                val rp = pt.rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
+            if (rc.z < -0.18f) continue
+            val path = starballPaths[i]
+            path.reset()
+            val contour = star.contour
+            for (idx in contour.indices) {
+                val rp = contour[idx].rotateY(yawRad).rotateX(pitchRad).rotateZ(rollRad)
                 val sx: Float
                 val sy: Float
                 if (rp.z >= zHorizon) {
@@ -893,8 +930,23 @@ class OverlayBitmapRenderer(
                 if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
             }
             path.close()
-            rc.z to path
-        }.sortedBy { it.first }
+            starballDrawOrder[visibleCount] = i
+            starballDepths[visibleCount] = rc.z
+            visibleCount++
+        }
+        // Insertion sort (<= 12 elements, zero allocations)
+        for (i in 1 until visibleCount) {
+            val keyIdx = starballDrawOrder[i]
+            val keyZ = starballDepths[i]
+            var j = i - 1
+            while (j >= 0 && starballDepths[j] > keyZ) {
+                starballDrawOrder[j + 1] = starballDrawOrder[j]
+                starballDepths[j + 1] = starballDepths[j]
+                j--
+            }
+            starballDrawOrder[j + 1] = keyIdx
+            starballDepths[j + 1] = keyZ
+        }
 
         scratchClipPath.reset()
         scratchRectF.set(cx - clipRadius, cy - clipRadius, cx + clipRadius, cy + clipRadius)
@@ -905,20 +957,25 @@ class OverlayBitmapRenderer(
 
         val thinStroke = 3.2f * baseScale * (0.85f + 0.32f * scale.coerceAtMost(2.4f))
         val auraStroke = thinStroke * 2.8f
+        val specularShader = RadialGradient(
+            cx - clipRadius * 0.18f,
+            cy - clipRadius * 0.24f,
+            (clipRadius * 0.78f).coerceAtLeast(1f),
+            Color.argb((48 * starballAlpha).roundToInt().coerceIn(0, 255), 0x2C, 0xC8, 0xFF),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP,
+        )
 
-        for ((centerZ, starPath) in projected) {
+        for (k in 0 until visibleCount) {
+            val starIdx = starballDrawOrder[k]
+            val centerZ = starballDepths[k]
+            val starPath = starballPaths[starIdx]
+
             fillPaint.shader = blueShader
             canvas.drawPath(starPath, fillPaint)
 
             if (centerZ > 0.22f) {
-                fillPaint.shader = RadialGradient(
-                    cx - clipRadius * 0.18f,
-                    cy - clipRadius * 0.24f,
-                    (clipRadius * 0.78f).coerceAtLeast(1f),
-                    Color.argb((58 * starballAlpha * centerZ).roundToInt().coerceIn(0, 255), 0x2C, 0xC8, 0xFF),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP,
-                )
+                fillPaint.shader = specularShader
                 canvas.drawPath(starPath, fillPaint)
             }
             fillPaint.shader = null
@@ -1030,12 +1087,8 @@ class OverlayBitmapRenderer(
         }
         starballBitmap?.takeIf { !it.isRecycled }?.recycle()
         espnLogoBitmap?.takeIf { !it.isRecycled }?.recycle()
-        if (introBgLazy.isInitialized()) {
-            introBgLazy.value?.takeIf { !it.isRecycled }?.recycle()
-        }
-        if (uclFullLogoLazy.isInitialized()) {
-            uclFullLogoLazy.value?.takeIf { !it.isRecycled }?.recycle()
-        }
+        introBgBitmap?.takeIf { !it.isRecycled }?.recycle()
+        uclFullLogoBitmap?.takeIf { !it.isRecycled }?.recycle()
         bitmapCache.values.forEach { bmp ->
             bmp?.takeIf { !it.isRecycled }?.recycle()
         }

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -12,14 +11,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,39 +29,32 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
@@ -84,8 +73,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -96,37 +85,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.example.R
 import com.example.model.ConnectionTestState
 import com.example.model.GoalAudioClip
@@ -168,7 +146,6 @@ fun SetupModalSheet(
     homeTeam: TeamInfo,
     awayTeam: TeamInfo,
     stadiumName: String,
-    broadcastTitle: String,
     overlay: OverlayConfig,
     streamSettings: StreamSettings,
     connectionState: StreamConnectionState,
@@ -192,6 +169,7 @@ fun SetupModalSheet(
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
+    onUpdateGoalAudioVolume: (Float) -> Unit,
     onAddGoalAudioClips: (List<Uri>) -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
@@ -247,24 +225,16 @@ fun SetupModalSheet(
         label = "sheet_drag_offset",
     )
 
-    val density = LocalDensity.current
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val dismissKeyboard: () -> Unit = remember(focusManager, keyboardController) {
-        {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-        }
-    }
+    var activeTextEdit by remember { mutableStateOf<TextEditRequest?>(null) }
+
     val handleDismiss: () -> Unit = {
-        dismissKeyboard()
+        activeTextEdit = null
         onDismiss()
     }
 
     LaunchedEffect(isOpen) {
         if (!isOpen) {
-            dismissKeyboard()
+            activeTextEdit = null
             dragOffsetPx = 0f
             isDragging = false
         }
@@ -287,9 +257,7 @@ fun SetupModalSheet(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {
-                            if (isImeVisible) dismissKeyboard() else handleDismiss()
-                        },
+                        onClick = { handleDismiss() },
                     ),
             )
         }
@@ -307,20 +275,12 @@ fun SetupModalSheet(
             ) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .statusBarsPadding()
-                .imePadding(),
+                .statusBarsPadding(),
         ) {
             val scrollState = rememberScrollState()
             LaunchedEffect(displayedTab) {
-                dismissKeyboard()
+                activeTextEdit = null
                 scrollState.scrollTo(0)
-            }
-
-            val currentTabLabel = when (displayedTab) {
-                SetupTab.MATCH -> stringResource(R.string.tab_match)
-                SetupTab.GRAPHICS -> stringResource(R.string.tab_graphics)
-                SetupTab.YOUTUBE_ECO -> stringResource(R.string.tab_youtube)
-                SetupTab.MY_TEAM -> stringResource(R.string.tab_my_team)
             }
 
             Surface(
@@ -335,12 +295,7 @@ fun SetupModalSheet(
                     .heightIn(max = sheetMaxHeight)
                     .graphicsLayer {
                         translationY = animatedDragOffset
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { if (isImeVisible) dismissKeyboard() },
-                    ),
+                    },
             ) {
                 Column(
                     modifier = Modifier
@@ -348,89 +303,29 @@ fun SetupModalSheet(
                         .navigationBarsPadding()
                         .padding(horizontal = 20.dp),
                 ) {
-                    // Compact Landscape Keyboard Mode Bar: reclaims ~100dp when typing & gives clear "Listo" exit
-                    AnimatedVisibility(
-                        visible = isImeVisible,
-                        enter = expandVertically(tween(150)) + fadeIn(tween(140)),
-                        exit = shrinkVertically(tween(140)) + fadeOut(tween(110)),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                    // Draggable Header + 4 Segmented Pill Tabs
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 6.dp),
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = rememberDraggableState { delta ->
+                                        isDragging = true
+                                        dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                                    },
+                                    onDragStopped = { velocity ->
+                                        isDragging = false
+                                        if (dragOffsetPx > 140f || velocity > 900f) {
+                                            handleDismiss()
+                                        } else {
+                                            dragOffsetPx = 0f
+                                        }
+                                    },
+                                )
+                                .padding(top = 10.dp, bottom = 6.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.label_editing_tab, currentTabLabel),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SoftSilver,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = PitchEmerald,
-                                contentColor = ObsidianBlack,
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { dismissKeyboard() }
-                                    .testTag("dismiss_keyboard_button"),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardHide,
-                                        contentDescription = null,
-                                        tint = ObsidianBlack,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.action_done),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ObsidianBlack,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Standard Draggable Header + 4 Segmented Pill Tabs (smoothly collapses while keyboard is open)
-                    AnimatedVisibility(
-                        visible = !isImeVisible,
-                        enter = expandVertically(tween(160)) + fadeIn(tween(140)),
-                        exit = shrinkVertically(tween(140)) + fadeOut(tween(110)),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .draggable(
-                                        orientation = Orientation.Vertical,
-                                        state = rememberDraggableState { delta ->
-                                            isDragging = true
-                                            dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
-                                        },
-                                        onDragStopped = { velocity ->
-                                            isDragging = false
-                                            if (dragOffsetPx > 140f || velocity > 900f) {
-                                                handleDismiss()
-                                            } else {
-                                                dragOffsetPx = 0f
-                                            }
-                                        },
-                                    )
-                                    .padding(top = 10.dp, bottom = 6.dp),
-                            ) {
                                 Box(
                                     modifier = Modifier
                                         .width(38.dp)
@@ -507,8 +402,7 @@ fun SetupModalSheet(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
                     // Lightweight zero-subcomposition vertical scroll body for locked 60/120fps tab switches & scrolling
@@ -518,7 +412,7 @@ fun SetupModalSheet(
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .verticalScroll(scrollState)
-                            .padding(top = 2.dp, bottom = if (isImeVisible) 10.dp else 18.dp),
+                            .padding(top = 2.dp, bottom = 18.dp),
                     ) {
                         when (displayedTab) {
                             SetupTab.MATCH -> RivalMatchTabContent(
@@ -528,12 +422,11 @@ fun SetupModalSheet(
                                     onUpdateTeam(false, name, abbr, color, secColor, clear)
                                 },
                                 onPickRivalLogo = {
-                                    dismissKeyboard()
                                     launchPhotoPicker(ImagePickTarget.AWAY_LOGO)
                                 },
                                 onUpdateStadiumName = onUpdateStadiumName,
                                 onResetMatch = onResetMatch,
-                                onDismissKeyboard = dismissKeyboard,
+                                onRequestTextEdit = { activeTextEdit = it },
                             )
                             SetupTab.GRAPHICS -> GraphicsSetupTabContent(
                                 homeTeam = homeTeam,
@@ -545,12 +438,12 @@ fun SetupModalSheet(
                                 onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
                                 onSelectGoalReplayDuration = onSelectGoalReplayDuration,
                                 onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
+                                onUpdateGoalAudioVolume = onUpdateGoalAudioVolume,
                                 onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                                 onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
                                 onRemoveGoalAudioClip = onRemoveGoalAudioClip,
                             )
                             SetupTab.YOUTUBE_ECO -> YoutubeSetupTabContent(
-                                broadcastTitle = broadcastTitle,
                                 streamSettings = streamSettings,
                                 connectionState = connectionState,
                                 connectionTest = connectionTest,
@@ -560,7 +453,7 @@ fun SetupModalSheet(
                                 onApplyRecommendedProfile = onApplyRecommendedProfile,
                                 onSelectVideoProfile = onSelectVideoProfile,
                                 onToggleSaveRecording = onToggleSaveRecording,
-                                onDismissKeyboard = dismissKeyboard,
+                                onRequestTextEdit = { activeTextEdit = it },
                                 onStartBroadcast = {
                                     handleDismiss()
                                     onStartBroadcast()
@@ -572,16 +465,21 @@ fun SetupModalSheet(
                                     onUpdateTeam(true, name, abbr, color, secColor, clear)
                                 },
                                 onPickHomeLogo = {
-                                    dismissKeyboard()
                                     launchPhotoPicker(ImagePickTarget.HOME_LOGO)
                                 },
-                                onDismissKeyboard = dismissKeyboard,
+                                onRequestTextEdit = { activeTextEdit = it },
                             )
                         }
                     }
                 }
             }
         }
+
+        // Dedicated fullscreen landscape text editor overlay (always above the Settings sheet)
+        StudioFullscreenTextEditor(
+            request = activeTextEdit,
+            onDismiss = { activeTextEdit = null },
+        )
     }
 }
 
@@ -634,8 +532,11 @@ private fun RivalMatchTabContent(
     onPickRivalLogo: () -> Unit,
     onUpdateStadiumName: (String) -> Unit,
     onResetMatch: () -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onRequestTextEdit: (TextEditRequest) -> Unit,
 ) {
+    val stadiumLabel = stringResource(R.string.label_stadium_name)
+    val stadiumPlaceholder = stringResource(R.string.placeholder_stadium_name)
+
     SectionTitle(stringResource(R.string.section_rival_team))
 
     TeamEditorCard(
@@ -647,25 +548,27 @@ private fun RivalMatchTabContent(
         onSecondaryColorSelect = { onUpdateRival(null, null, null, it, false) },
         onPickLogo = onPickRivalLogo,
         onClearLogo = { onUpdateRival(null, null, null, null, true) },
-        onDismissKeyboard = onDismissKeyboard,
+        onRequestTextEdit = onRequestTextEdit,
     )
 
-    OutlinedTextField(
+    StudioTappableField(
+        label = stadiumLabel,
         value = stadiumName,
-        onValueChange = onUpdateStadiumName,
-        label = { Text(stringResource(R.string.label_stadium_name)) },
-        placeholder = { Text(stringResource(R.string.placeholder_stadium_name)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Words,
-            imeAction = ImeAction.Done,
-        ),
-        keyboardActions = KeyboardActions(onDone = { onDismissKeyboard() }),
-        colors = studioTextFieldColors(),
-        modifier = Modifier
-            .fillMaxWidth()
-            .bringIntoViewOnFocus()
-            .testTag("stadium_name_input"),
+        placeholder = stadiumPlaceholder,
+        tag = "stadium_name_input",
+        modifier = Modifier.fillMaxWidth(),
+        onClick = {
+            onRequestTextEdit(
+                TextEditRequest(
+                    title = stadiumLabel,
+                    initialValue = stadiumName,
+                    placeholder = stadiumPlaceholder,
+                    maxLength = 42,
+                    capitalization = KeyboardCapitalization.Words,
+                    onConfirm = onUpdateStadiumName,
+                ),
+            )
+        },
     )
 
     OutlinedButton(
@@ -691,7 +594,7 @@ private fun MyTeamTabContent(
     homeTeam: TeamInfo,
     onUpdateHome: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
     onPickHomeLogo: () -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onRequestTextEdit: (TextEditRequest) -> Unit,
 ) {
     SectionTitle(stringResource(R.string.section_my_team))
 
@@ -704,7 +607,7 @@ private fun MyTeamTabContent(
         onSecondaryColorSelect = { onUpdateHome(null, null, null, it, false) },
         onPickLogo = onPickHomeLogo,
         onClearLogo = { onUpdateHome(null, null, null, null, true) },
-        onDismissKeyboard = onDismissKeyboard,
+        onRequestTextEdit = onRequestTextEdit,
     )
 }
 
@@ -718,7 +621,7 @@ private fun TeamEditorCard(
     onSecondaryColorSelect: (Long) -> Unit,
     onPickLogo: () -> Unit,
     onClearLogo: () -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onRequestTextEdit: (TextEditRequest) -> Unit,
 ) {
     var activeColorPickerTarget by remember { mutableStateOf<Int?>(null) }
     val primaryColor = Color(team.colorArgb)
@@ -815,39 +718,45 @@ private fun TeamEditorCard(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
+                val abbrLabel = stringResource(R.string.label_team_abbr)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    OutlinedTextField(
+                    StudioTappableField(
+                        label = label,
                         value = team.name,
-                        onValueChange = onNameChange,
-                        label = { Text(label) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Words,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { onDismissKeyboard() }),
-                        colors = studioTextFieldColors(),
-                        modifier = Modifier
-                            .weight(1.75f)
-                            .bringIntoViewOnFocus(),
+                        tag = "team_name_input",
+                        modifier = Modifier.weight(1.75f),
+                        onClick = {
+                            onRequestTextEdit(
+                                TextEditRequest(
+                                    title = label,
+                                    initialValue = team.name,
+                                    maxLength = 34,
+                                    capitalization = KeyboardCapitalization.Words,
+                                    onConfirm = onNameChange,
+                                ),
+                            )
+                        },
                     )
-                    OutlinedTextField(
+                    StudioTappableField(
+                        label = abbrLabel,
                         value = team.abbreviation,
-                        onValueChange = { onAbbrChange(it.take(3)) },
-                        label = { Text(stringResource(R.string.label_team_abbr)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { onDismissKeyboard() }),
-                        colors = studioTextFieldColors(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .bringIntoViewOnFocus(),
+                        tag = "team_abbr_input",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onRequestTextEdit(
+                                TextEditRequest(
+                                    title = abbrLabel,
+                                    initialValue = team.abbreviation,
+                                    maxLength = 3,
+                                    uppercaseOnly = true,
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    onConfirm = onAbbrChange,
+                                ),
+                            )
+                        },
                     )
                 }
 
@@ -949,6 +858,7 @@ private fun GraphicsSetupTabContent(
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
+    onUpdateGoalAudioVolume: (Float) -> Unit,
     onPickGoalAudios: () -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
@@ -1153,6 +1063,78 @@ private fun GraphicsSetupTabContent(
                 color = SoftSilver,
             )
 
+            // Independent Goal Audio Volume Control (overrides device volume & mixes into live stream)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianBlack,
+                border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val volPercent = (overlay.goalAudioVolume.coerceIn(0f, 1f) * 100f).roundToInt()
+                val volumeIcon = when {
+                    volPercent == 0 -> Icons.AutoMirrored.Filled.VolumeOff
+                    volPercent < 50 -> Icons.AutoMirrored.Filled.VolumeDown
+                    else -> Icons.AutoMirrored.Filled.VolumeUp
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = volumeIcon,
+                            contentDescription = null,
+                            tint = if (volPercent == 0) MutedSlate else PitchEmerald,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.label_goal_audio_volume),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = PitchEmerald.copy(alpha = 0.16f),
+                        ) {
+                            Text(
+                                text = "$volPercent%",
+                                fontFamily = TelemetryMonoFont,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PitchEmerald,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("goal_audio_volume_percent"),
+                            )
+                        }
+                    }
+                    Slider(
+                        value = overlay.goalAudioVolume.coerceIn(0f, 1f),
+                        onValueChange = onUpdateGoalAudioVolume,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = PitchEmerald,
+                            activeTrackColor = PitchEmerald,
+                            inactiveTrackColor = SlateOutline.copy(alpha = 0.5f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("goal_audio_volume_slider"),
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_goal_audio_volume),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate,
+                    )
+                }
+            }
+
             OutlinedButton(
                 onClick = onPickGoalAudios,
                 border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.6f)),
@@ -1330,7 +1312,6 @@ private fun ChampionsStyleMiniPreview(
 
 @Composable
 private fun YoutubeSetupTabContent(
-    broadcastTitle: String,
     streamSettings: StreamSettings,
     connectionState: StreamConnectionState,
     connectionTest: ConnectionTestState,
@@ -1340,17 +1321,16 @@ private fun YoutubeSetupTabContent(
     onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleSaveRecording: (Boolean) -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onRequestTextEdit: (TextEditRequest) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
     // 1. Direct RTMP Streaming Card (clean, simple, reliable)
     RtmpStreamingCard(
-        broadcastTitle = broadcastTitle,
         streamSettings = streamSettings,
         connectionState = connectionState,
         onUpdateRtmpUrl = onUpdateRtmpUrl,
         onUpdateStreamKey = onUpdateStreamKey,
-        onDismissKeyboard = onDismissKeyboard,
+        onRequestTextEdit = onRequestTextEdit,
         onStartBroadcast = onStartBroadcast,
     )
 
@@ -1436,25 +1416,19 @@ private fun YoutubeSetupTabContent(
 
 @Composable
 private fun RtmpStreamingCard(
-    broadcastTitle: String,
     streamSettings: StreamSettings,
     connectionState: StreamConnectionState,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onRequestTextEdit: (TextEditRequest) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
-    var titleCopied by remember { mutableStateOf(false) }
 
-    LaunchedEffect(titleCopied) {
-        if (titleCopied) {
-            delay(1_800L)
-            titleCopied = false
-        }
-    }
+    val rtmpUrlLabel = stringResource(R.string.label_rtmp_url)
+    val streamKeyLabel = stringResource(R.string.label_stream_key)
+    val streamKeyPlaceholder = stringResource(R.string.placeholder_stream_key)
 
     val isLiveRtmp = connectionState is StreamConnectionState.Live ||
         connectionState is StreamConnectionState.Reconnecting
@@ -1472,116 +1446,6 @@ private fun RtmpStreamingCard(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                // Automatic Match Broadcast Title ("Equipo Local vs Rival") with 1-tap copy & YouTube Studio shortcut
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ObsidianBlack,
-                    border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = stringResource(R.string.label_stream_title),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSlate,
-                            )
-                            Text(
-                                text = broadcastTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(R.string.hint_youtube_rtmp_title),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SoftSilver.copy(alpha = 0.78f),
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (titleCopied) PitchEmerald.copy(alpha = 0.22f) else SlateOutline.copy(alpha = 0.25f),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        clipboard.setText(AnnotatedString(broadcastTitle))
-                                        titleCopied = true
-                                    }
-                                    .testTag("copy_stream_title_button"),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (titleCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                        contentDescription = stringResource(R.string.action_copy),
-                                        tint = if (titleCopied) PitchEmerald else SoftSilver,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(if (titleCopied) R.string.status_copied else R.string.action_copy),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (titleCopied) PitchEmerald else SoftSilver,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = PitchEmerald.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        clipboard.setText(AnnotatedString(broadcastTitle))
-                                        titleCopied = true
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse("https://studio.youtube.com"))
-                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                            )
-                                        }
-                                    }
-                                    .testTag("open_youtube_studio_button"),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = stringResource(R.string.action_open_studio),
-                                        tint = PitchEmerald,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.action_open_studio),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PitchEmerald,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = streamSettings.rtmpUrl == StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
@@ -1603,61 +1467,68 @@ private fun RtmpStreamingCard(
                     )
                 }
 
-                OutlinedTextField(
+                StudioTappableField(
+                    label = rtmpUrlLabel,
                     value = streamSettings.rtmpUrl,
-                    onValueChange = onUpdateRtmpUrl,
-                    label = { Text(stringResource(R.string.label_rtmp_url)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { onDismissKeyboard() }),
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewOnFocus()
-                        .testTag("rtmp_url_input"),
+                    tag = "rtmp_url_input",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onRequestTextEdit(
+                            TextEditRequest(
+                                title = rtmpUrlLabel,
+                                initialValue = streamSettings.rtmpUrl,
+                                keyboardType = KeyboardType.Uri,
+                                allowPaste = true,
+                                onConfirm = onUpdateRtmpUrl,
+                            ),
+                        )
+                    },
                 )
 
-                OutlinedTextField(
+                StudioTappableField(
+                    label = streamKeyLabel,
                     value = streamSettings.streamKey,
-                    onValueChange = onUpdateStreamKey,
-                    label = { Text(stringResource(R.string.label_stream_key)) },
-                    placeholder = { Text(stringResource(R.string.placeholder_stream_key)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { onDismissKeyboard() }),
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        Row {
-                            IconButton(onClick = { showKey = !showKey }) {
-                                Icon(
-                                    imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = null,
-                                    tint = SoftSilver,
-                                )
-                            }
-                            IconButton(onClick = {
+                    placeholder = streamKeyPlaceholder,
+                    masked = !showKey,
+                    tag = "stream_key_input",
+                    trailingContent = {
+                        IconButton(
+                            onClick = { showKey = !showKey },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = null,
+                                tint = SoftSilver,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
                                 clipboard.getText()?.text?.trim()?.let { onUpdateStreamKey(it) }
-                                onDismissKeyboard()
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentPaste,
-                                    contentDescription = stringResource(R.string.action_paste),
-                                    tint = PitchEmerald,
-                                )
-                            }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = stringResource(R.string.action_paste),
+                                tint = PitchEmerald,
+                            )
                         }
                     },
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewOnFocus()
-                        .testTag("stream_key_input"),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onRequestTextEdit(
+                            TextEditRequest(
+                                title = streamKeyLabel,
+                                initialValue = streamSettings.streamKey,
+                                placeholder = streamKeyPlaceholder,
+                                keyboardType = KeyboardType.Ascii,
+                                isSecret = !showKey,
+                                allowPaste = true,
+                                onConfirm = onUpdateStreamKey,
+                            ),
+                        )
+                    },
                 )
 
                 Button(
@@ -1971,31 +1842,4 @@ private fun ToggleRow(
             ),
         )
     }
-}
-
-@Composable
-private fun studioTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = PitchEmerald,
-    unfocusedBorderColor = SlateOutline,
-    focusedLabelColor = PitchEmerald,
-    unfocusedLabelColor = MutedSlate,
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
-    cursorColor = PitchEmerald,
-)
-
-@OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.bringIntoViewOnFocus(): Modifier = composed {
-    val requester = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
-    this
-        .bringIntoViewRequester(requester)
-        .onFocusEvent { state ->
-            if (state.isFocused) {
-                scope.launch {
-                    delay(120L)
-                    requester.bringIntoView()
-                }
-            }
-        }
 }

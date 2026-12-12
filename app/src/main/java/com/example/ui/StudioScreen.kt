@@ -152,6 +152,7 @@ fun StudioScreen(
     val onDisplayRotationChanged = remember(viewModel) { viewModel::updateDisplayRotation }
     val onTapScreen = remember(viewModel) { viewModel::toggleHudVisibility }
     val onPinchZoom = remember(viewModel) { viewModel::setZoomRatio }
+    val onPrepareExitWipe = remember(viewModel) { viewModel::onPrepareReplayExitWipe }
     val onReplayFinished = remember(viewModel) { viewModel::onReplayPlaybackFinished }
     val onToggleEcoScreen = remember(viewModel) { { viewModel.setEcoScreenActive(true) } }
     val onUnlockEcoScreen = remember(viewModel) { { viewModel.setEcoScreenActive(false) } }
@@ -183,6 +184,7 @@ fun StudioScreen(
         ReplayVideoOverlay(
             replayState = state.replayPlaybackState,
             isLiveStreaming = isStreamingActive,
+            onPrepareExitWipe = onPrepareExitWipe,
             onReplayFinished = onReplayFinished,
         )
 
@@ -275,7 +277,6 @@ fun StudioScreen(
             homeTeam = state.match.home,
             awayTeam = state.match.away,
             stadiumName = state.match.stadiumName,
-            broadcastTitle = state.match.broadcastTitle(),
             overlay = state.overlay,
             streamSettings = state.streamSettings,
             connectionState = state.connectionState,
@@ -294,6 +295,7 @@ fun StudioScreen(
             onToggleGoalReplayEnabled = remember(viewModel) { viewModel::toggleGoalReplayEnabled },
             onSelectGoalReplayDuration = remember(viewModel) { viewModel::updateGoalReplayDuration },
             onToggleGoalAudioEnabled = remember(viewModel) { viewModel::toggleGoalAudioEnabled },
+            onUpdateGoalAudioVolume = remember(viewModel) { viewModel::updateGoalAudioVolume },
             onAddGoalAudioClips = remember(viewModel) { viewModel::addGoalAudioClips },
             onTogglePreviewGoalAudio = remember(viewModel) { viewModel::togglePreviewGoalAudio },
             onRemoveGoalAudioClip = remember(viewModel) { viewModel::removeGoalAudioClip },

@@ -141,6 +141,7 @@ data class OverlayConfig(
     val graphicsPack: GraphicsPack = GraphicsPack.CHAMPIONS,
     val showScoreboard: Boolean = true,
     val goalAudioEnabled: Boolean = true,
+    val goalAudioVolume: Float = 0.85f,
     val goalAudioClips: List<GoalAudioClip> = emptyList(),
     val goalReplayEnabled: Boolean = true,
     val goalReplayDurationSec: Int = 12,

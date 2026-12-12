@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GoalAudioPlayer
@@ -69,6 +70,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var replayIdCounter = 0L
     private var transitionIdCounter = 0L
     private var lastFinishedReplayId = -1L
+    private var exitWipeTriggeredForReplayId = -1L
+    private var exitWipeStartedAtMs = 0L
 
     init {
         broadcastEngine.setMicMuted(false)
@@ -370,10 +373,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 durationMs = 2_450L,
             )
 
-            // Play a random configured goal audio clip for either team
+            // Play a random configured goal audio clip independently of phone volume AND mix directly into live stream
             val overlay = currentState.overlay
             if (overlay.goalAudioEnabled && overlay.goalAudioClips.isNotEmpty()) {
-                goalAudioPlayer.playRandom(overlay.goalAudioClips)
+                val chosenFile = goalAudioPlayer.playRandom(overlay.goalAudioClips, overlay.goalAudioVolume)
+                if (chosenFile != null) {
+                    broadcastEngine.triggerLiveGoalAudio(chosenFile, overlay.goalAudioVolume)
+                }
             }
 
             // Launch automatic 10-15s instant goal replay preceded by exact Champions League transition wipe
@@ -404,6 +410,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             delay(1_600L)
 
             val replayId = ++replayIdCounter
+            exitWipeTriggeredForReplayId = -1L
+            exitWipeStartedAtMs = 0L
             triggerReplayTransitionWipe(durationMs = 820L)
 
             // Cut seamlessly from Live -> Replay right as the translucent blue starball arm crosses the frame
@@ -427,15 +435,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             pushOverlayToEncoder()
 
             if (isPipelineRunning) {
-                // Inject the exact same HD/FHD replay into the live RTMP stream / local MP4 recording!
-                broadcastEngine.startLiveStreamReplay(mp4File) {
-                    onReplayPlaybackFinished(replayId, fromLocalPreviewError = false)
-                }
+                // Inject the exact same HD/FHD replay into the live RTMP stream / local MP4 recording,
+                // triggering the exit Starball wipe ~430ms BEFORE completion so live camera never flashes early!
+                broadcastEngine.startLiveStreamReplay(
+                    mp4File = mp4File,
+                    onPrepareExitWipe = { onPrepareReplayExitWipe(replayId) },
+                    onCompleted = { onReplayPlaybackFinished(replayId, fromLocalPreviewError = false) },
+                )
             }
 
             // Safety watchdog so replay always returns to live even if MediaPlayer misses a callback
             delay(clipDurationMs.coerceAtLeast(3_000L) + 2_500L)
             onReplayPlaybackFinished(replayId, fromLocalPreviewError = false)
+        }
+    }
+
+    /**
+     * Fires the Champions League exit Starball wipe ~430ms BEFORE the replay finishes so the
+     * sweeping Starball cleanly masks the Replay -> Live cut without any early live-camera flash.
+     */
+    fun onPrepareReplayExitWipe(replayId: Long) {
+        viewModelScope.launch {
+            val currentReplay = _uiState.value.replayPlaybackState
+            val matchesCurrent = currentReplay is ReplayPlaybackState.PlayingMp4 && currentReplay.id == replayId
+            if (!matchesCurrent || exitWipeTriggeredForReplayId == replayId) return@launch
+            exitWipeTriggeredForReplayId = replayId
+            exitWipeStartedAtMs = SystemClock.elapsedRealtime()
+            triggerReplayTransitionWipe(durationMs = 820L)
         }
     }
 
@@ -456,9 +482,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             replayOrchestrationJob?.cancel()
             replayOrchestrationJob = viewModelScope.launch {
-                // Exact Champions League exit wipe returning cleanly to live real-time feed
-                triggerReplayTransitionWipe(durationMs = 780L)
-                delay(390L)
+                // Ensure the exit wipe has started, and cut back to live at its exact peak coverage midpoint (~410ms)
+                if (exitWipeTriggeredForReplayId != replayId) {
+                    exitWipeTriggeredForReplayId = replayId
+                    exitWipeStartedAtMs = SystemClock.elapsedRealtime()
+                    triggerReplayTransitionWipe(durationMs = 820L)
+                }
+                val elapsedSinceWipe = (SystemClock.elapsedRealtime() - exitWipeStartedAtMs).coerceAtLeast(0L)
+                val remainingToMidpoint = (410L - elapsedSinceWipe).coerceIn(0L, 410L)
+                if (remainingToMidpoint > 0L) {
+                    delay(remainingToMidpoint)
+                }
 
                 broadcastEngine.stopLiveStreamReplay()
                 previewReplayRecorder.setPaused(false)
@@ -481,6 +515,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun cancelActiveReplayImmediate() {
         replayOrchestrationJob?.cancel()
         replayTransitionClearJob?.cancel()
+        exitWipeTriggeredForReplayId = -1L
+        exitWipeStartedAtMs = 0L
         broadcastEngine.stopLiveStreamReplay()
         previewReplayRecorder.setPaused(false)
         _uiState.update {
@@ -738,8 +774,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         updateOverlay { it.copy(goalAudioEnabled = enabled) }
     }
 
+    fun updateGoalAudioVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        goalAudioPlayer.updateVolume(clamped)
+        broadcastEngine.setGoalAudioVolume(clamped)
+        updateOverlay { it.copy(goalAudioVolume = clamped) }
+    }
+
     fun togglePreviewGoalAudio(clip: GoalAudioClip) {
-        goalAudioPlayer.togglePreview(clip)
+        goalAudioPlayer.togglePreview(clip, _uiState.value.overlay.goalAudioVolume)
     }
 
     fun updateOverlay(transform: (OverlayConfig) -> OverlayConfig) {

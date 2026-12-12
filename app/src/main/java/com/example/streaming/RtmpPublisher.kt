@@ -28,12 +28,16 @@ class RtmpPublisher {
 
         private const val MSG_SET_CHUNK_SIZE = 1
         private const val MSG_ACK = 3
+        private const val MSG_USER_CONTROL = 4
         private const val MSG_WINDOW_ACK_SIZE = 5
         private const val MSG_SET_PEER_BANDWIDTH = 6
         private const val MSG_AUDIO = 8
         private const val MSG_VIDEO = 9
         private const val MSG_DATA_AMF0 = 18
         private const val MSG_COMMAND_AMF0 = 20
+
+        private const val USER_CTRL_PING_REQUEST = 6
+        private const val USER_CTRL_PING_RESPONSE = 7
 
         private const val CSID_PROTOCOL = 2
         private const val CSID_COMMAND = 3
@@ -60,6 +64,8 @@ class RtmpPublisher {
     private var inChunkSize = 128
     private var outChunkSize = 128
     private var publishStreamId = 1
+    @Volatile private var controlReaderThread: Thread? = null
+    @Volatile var onServerDisconnect: ((String) -> Unit)? = null
 
     val isConnected: Boolean
         get() = connected.get()
@@ -114,6 +120,9 @@ class RtmpPublisher {
 
         sendMetaData(width, height, fps, videoBitrateBps, audioBitrateBps, streamTitle)
         connected.set(true)
+        // Clear handshake read timeout and launch background server-control reader (handles PingRequest/Ack)
+        runCatching { sock.soTimeout = 0 }
+        startControlReaderLoop(sock)
     }
 
     fun sendAvcSequenceHeader(sps: ByteArray, pps: ByteArray) {
@@ -190,6 +199,8 @@ class RtmpPublisher {
 
     fun disconnect() {
         connected.set(false)
+        controlReaderThread?.interrupt()
+        controlReaderThread = null
         synchronized(sendLock) {
             runCatching { output?.flush() }
             runCatching { socket?.close() }
@@ -199,6 +210,110 @@ class RtmpPublisher {
             inChunkSize = 128
             outChunkSize = 128
         }
+    }
+
+    /**
+     * Lightweight background reader that consumes YouTube RTMP server control messages during long
+     * broadcasts (responding to PingRequest with PingResponse, honoring SetChunkSize, and immediately
+     * detecting server-side disconnects instead of waiting for TCP write buffers to stall).
+     */
+    private fun startControlReaderLoop(activeSocket: Socket) {
+        val inp = input ?: return
+        val thread = Thread({
+            val lastMessageLen = mutableMapOf<Int, Int>()
+            val lastMessageType = mutableMapOf<Int, Int>()
+            try {
+                while (connected.get() && socket === activeSocket && !Thread.currentThread().isInterrupted) {
+                    val basicHeader = inp.readUnsignedByte()
+                    val fmt = (basicHeader ushr 6) and 0x03
+                    var csid = basicHeader and 0x3F
+                    if (csid == 0) csid = inp.readUnsignedByte() + 64
+                    else if (csid == 1) csid = inp.readUnsignedByte() + inp.readUnsignedByte() * 256 + 64
+
+                    var msgLen = lastMessageLen[csid] ?: 0
+                    var msgType = lastMessageType[csid] ?: 0
+                    var timestamp = 0
+
+                    when (fmt) {
+                        0 -> {
+                            timestamp = readUint24(inp)
+                            msgLen = readUint24(inp)
+                            msgType = inp.readUnsignedByte()
+                            inp.readInt()
+                        }
+                        1 -> {
+                            timestamp = readUint24(inp)
+                            msgLen = readUint24(inp)
+                            msgType = inp.readUnsignedByte()
+                        }
+                        2 -> timestamp = readUint24(inp)
+                        3 -> Unit
+                    }
+                    if (timestamp == 0xFFFFFF) {
+                        inp.readInt()
+                    }
+                    lastMessageLen[csid] = msgLen
+                    lastMessageType[csid] = msgType
+
+                    if (msgLen <= 0 || msgLen > 65536) continue
+                    val payload = ByteArray(msgLen)
+                    var offset = 0
+                    while (offset < msgLen) {
+                        if (offset > 0) {
+                            val cont = inp.readUnsignedByte()
+                            val contCsid = cont and 0x3F
+                            if (contCsid == 0) inp.readUnsignedByte()
+                            else if (contCsid == 1) {
+                                inp.readUnsignedByte()
+                                inp.readUnsignedByte()
+                            }
+                        }
+                        val toRead = minOf(inChunkSize, msgLen - offset)
+                        inp.readFully(payload, offset, toRead)
+                        offset += toRead
+                    }
+
+                    when (msgType) {
+                        MSG_SET_CHUNK_SIZE -> {
+                            if (payload.size >= 4) {
+                                inChunkSize = (ByteBuffer.wrap(payload).int and 0x7FFFFFFF).coerceAtLeast(128)
+                            }
+                        }
+                        MSG_WINDOW_ACK_SIZE -> {
+                            runCatching { writeChunk(CSID_PROTOCOL, 0, MSG_WINDOW_ACK_SIZE, 0, payload) }
+                        }
+                        MSG_USER_CONTROL -> {
+                            if (payload.size >= 6) {
+                                val eventType = ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+                                if (eventType == USER_CTRL_PING_REQUEST) {
+                                    val pong = payload.copyOf()
+                                    pong[0] = ((USER_CTRL_PING_RESPONSE ushr 8) and 0xFF).toByte()
+                                    pong[1] = (USER_CTRL_PING_RESPONSE and 0xFF).toByte()
+                                    runCatching { writeChunk(CSID_PROTOCOL, 0, MSG_USER_CONTROL, 0, pong) }
+                                }
+                            }
+                        }
+                        MSG_COMMAND_AMF0 -> {
+                            val text = String(payload, Charsets.ISO_8859_1)
+                            if (text.contains("NetStream.Publish.BadName") || text.contains("NetConnection.Connect.Closed")) {
+                                if (connected.compareAndSet(true, false)) {
+                                    onServerDisconnect?.invoke("El servidor RTMP cerró la sesión")
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (connected.compareAndSet(true, false) && socket === activeSocket) {
+                    onServerDisconnect?.invoke("Conexión RTMP interrumpida")
+                }
+            }
+        }, "SuenosRtmpReader").apply {
+            isDaemon = true
+            start()
+        }
+        controlReaderThread = thread
     }
 
     private fun performHandshake() {
@@ -300,7 +415,7 @@ class RtmpPublisher {
             "audiodatarate" to (audioBitrateBps / 1000.0),
             "audiosamplerate" to 44100.0,
             "audiosamplesize" to 16.0,
-            "stereo" to true,
+            "stereo" to false,
             "audiocodecid" to 10.0,
             "encoder" to "SuenosTV Android Hardware Encoder",
         )
@@ -444,7 +559,7 @@ class RtmpPublisher {
         bytesSentWindow.addAndGet(length.toLong() + 12L)
     }
 
-    private fun buildAvcDecoderConfig(sps: ByteArray, pps: ByteArray): ByteArray {
+    internal fun buildAvcDecoderConfig(sps: ByteArray, pps: ByteArray): ByteArray {
         val cleanSps = stripStartCode(sps)
         val cleanPps = stripStartCode(pps)
         val baos = ByteArrayOutputStream()
@@ -474,7 +589,7 @@ class RtmpPublisher {
         return nalu
     }
 
-    private fun writeAnnexBAsAvcc(data: ByteArray, out: ByteArrayOutputStream): Boolean {
+    internal fun writeAnnexBAsAvcc(data: ByteArray, out: ByteArrayOutputStream): Boolean {
         var wroteAny = false
         var i = 0
         var naluStart = -1
@@ -594,7 +709,7 @@ class RtmpPublisher {
         out.write(value and 0xFF)
     }
 
-    private data class ParsedRtmpUrl(
+    internal data class ParsedRtmpUrl(
         val isTls: Boolean,
         val host: String,
         val port: Int,
@@ -603,7 +718,7 @@ class RtmpPublisher {
         val tcUrl: String,
     )
 
-    private fun parseRtmpUrl(url: String): ParsedRtmpUrl {
+    internal fun parseRtmpUrl(url: String): ParsedRtmpUrl {
         val uri = runCatching { URI(url.trim()) }.getOrNull()
             ?: throw IOException("URL RTMP inválida")
         val scheme = uri.scheme?.lowercase()

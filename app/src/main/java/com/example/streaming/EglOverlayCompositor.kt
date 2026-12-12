@@ -223,6 +223,12 @@ class EglOverlayCompositor(
         renderQuad(replayTexId, replayCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
     }
 
+    fun drawReplayHoldFrame(overlayBitmap: Bitmap, overlayVersion: Long, presentationTimeNs: Long) {
+        if (replaySurfaceTexture == null) return
+        Matrix.setIdentityM(replayCropMatrix, 0)
+        renderQuad(replayTexId, replayCropMatrix, overlayBitmap, overlayVersion, presentationTimeNs)
+    }
+
     private fun renderQuad(
         oesTexId: Int,
         cropMatrix: FloatArray,

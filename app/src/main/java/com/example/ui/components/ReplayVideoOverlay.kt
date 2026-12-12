@@ -28,6 +28,7 @@ import com.example.model.ReplayPlaybackState
 fun ReplayVideoOverlay(
     replayState: ReplayPlaybackState,
     isLiveStreaming: Boolean,
+    onPrepareExitWipe: (replayId: Long) -> Unit,
     onReplayFinished: (replayId: Long, fromLocalPreviewError: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -38,6 +39,7 @@ fun ReplayVideoOverlay(
                 replayId = replayState.id,
                 filePath = replayState.filePath,
                 isLiveStreaming = isLiveStreaming,
+                onPrepareExitWipe = { onPrepareExitWipe(replayState.id) },
                 onFinished = { isError -> onReplayFinished(replayState.id, isError) },
                 modifier = modifier,
             )
@@ -73,13 +75,18 @@ private fun Mp4ReplayPlayerView(
     replayId: Long,
     filePath: String,
     isLiveStreaming: Boolean,
+    onPrepareExitWipe: () -> Unit,
     onFinished: (fromLocalPreviewError: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var mediaPlayer by remember(replayId) { mutableStateOf<MediaPlayer?>(null) }
+    val wipeHandler = remember(replayId) { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var scheduledWipeRunnable by remember(replayId) { mutableStateOf<Runnable?>(null) }
 
     DisposableEffect(replayId) {
         onDispose {
+            scheduledWipeRunnable?.let { wipeHandler.removeCallbacks(it) }
+            scheduledWipeRunnable = null
             mediaPlayer?.let { mp ->
                 runCatching { if (mp.isPlaying) mp.stop() }
                 runCatching { mp.release() }
@@ -116,7 +123,18 @@ private fun Mp4ReplayPlayerView(
                                         lastVideoW = readyPlayer.videoWidth
                                         lastVideoH = readyPlayer.videoHeight
                                         applyCenterCropTransform(selfView, selfView.width, selfView.height, lastVideoW, lastVideoH)
-                                        runCatching { readyPlayer.start() }.onFailure { onFinished(true) }
+                                        runCatching { readyPlayer.start() }.onFailure {
+                                            onFinished(true)
+                                            return@setOnPreparedListener
+                                        }
+                                        if (!isLiveStreaming) {
+                                            val realDurMs = readyPlayer.duration.toLong().coerceAtLeast(1_500L)
+                                            val leadMs = (realDurMs - 430L).coerceAtLeast(500L)
+                                            val wipeRun = Runnable { onPrepareExitWipe() }
+                                            scheduledWipeRunnable?.let { wipeHandler.removeCallbacks(it) }
+                                            scheduledWipeRunnable = wipeRun
+                                            wipeHandler.postDelayed(wipeRun, leadMs)
+                                        }
                                     }
                                     setOnCompletionListener {
                                         if (!isLiveStreaming) {
@@ -141,6 +159,8 @@ private fun Mp4ReplayPlayerView(
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            scheduledWipeRunnable?.let { wipeHandler.removeCallbacks(it) }
+                            scheduledWipeRunnable = null
                             mediaPlayer?.let { mp ->
                                 runCatching { if (mp.isPlaying) mp.stop() }
                                 runCatching { mp.release() }

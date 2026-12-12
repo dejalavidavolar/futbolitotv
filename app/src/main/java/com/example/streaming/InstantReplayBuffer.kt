@@ -122,6 +122,17 @@ class H264ReplayRingBuffer(
         }
     }
 
+    internal fun packetCount(): Int = synchronized(lock) { packets.size }
+
+    internal fun bufferedWindowMs(): Long = synchronized(lock) {
+        if (packets.size < 2) return 0L
+        ((packets.last().ptsUs - packets.first().ptsUs) / 1_000L).coerceAtLeast(0L)
+    }
+
+    internal fun startsWithKeyFrame(): Boolean = synchronized(lock) {
+        packets.firstOrNull()?.isKeyFrame == true
+    }
+
     /**
      * Writes the last [durationSec] seconds of buffered hardware H.264 video to [outputFile].
      * Picks the latest IDR keyframe at or before (newest - durationSec) so the exported replay
