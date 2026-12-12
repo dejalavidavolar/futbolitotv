@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.GoalAudioClip
 import com.example.model.GraphicsPack
@@ -28,6 +29,7 @@ data class PersistedStudioConfig(
     val matchDefaults: MatchState,
     val overlay: OverlayConfig,
     val streamSettings: StreamSettings,
+    val seededDefaultAudioIds: Set<String> = emptySet(),
 )
 
 class StudioPreferencesRepository(private val context: Context) {
@@ -50,6 +52,7 @@ class StudioPreferencesRepository(private val context: Context) {
         val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
         val GOAL_AUDIO_VOLUME = floatPreferencesKey("goal_audio_volume")
         val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
+        val SEEDED_DEFAULT_AUDIO_IDS = stringSetPreferencesKey("seeded_default_audio_ids")
         val GOAL_REPLAY_ENABLED = booleanPreferencesKey("goal_replay_enabled")
         val GOAL_REPLAY_DURATION_SEC = intPreferencesKey("goal_replay_duration_sec")
 
@@ -108,6 +111,7 @@ class StudioPreferencesRepository(private val context: Context) {
                 videoProfile = profile,
                 saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: true,
             ),
+            seededDefaultAudioIds = prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS].orEmpty(),
         )
     }
 
@@ -180,6 +184,14 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.STREAM_KEY] = settings.streamKey
             prefs[Keys.VIDEO_PROFILE] = settings.videoProfile.name
             prefs[Keys.SAVE_RECORDING_TO_DEVICE] = settings.saveRecordingToDevice
+        }
+    }
+
+    suspend fun markDefaultAudiosSeeded(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        context.studioDataStore.edit { prefs ->
+            val current = prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS].orEmpty()
+            prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS] = current + ids
         }
     }
 }

@@ -6,8 +6,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
+import androidx.annotation.RawRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.audio.GoalAudioPlayer
 import com.example.data.LocalMediaStorage
 import com.example.data.StudioPreferencesRepository
@@ -78,6 +80,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val saved = repository.configFlow.first()
+            var hydratedOverlay = saved.overlay
+
+            val unseededDefaults = DEFAULT_GOAL_AUDIOS.filter { it.id !in saved.seededDefaultAudioIds }
+            if (unseededDefaults.isNotEmpty()) {
+                val existingIds = hydratedOverlay.goalAudioClips.mapTo(mutableSetOf()) { it.id }
+                val newlySeededClips = mutableListOf<GoalAudioClip>()
+                for (defaultClip in unseededDefaults) {
+                    if (defaultClip.id in existingIds) continue
+                    val persisted = LocalMediaStorage.persistBundledAudio(
+                        context = appContext,
+                        resId = defaultClip.resId,
+                        clipId = defaultClip.id,
+                        displayName = defaultClip.displayName,
+                        fileName = defaultClip.fileName,
+                    )
+                    if (persisted != null) {
+                        newlySeededClips.add(persisted)
+                    }
+                }
+                if (newlySeededClips.isNotEmpty()) {
+                    hydratedOverlay = hydratedOverlay.copy(
+                        goalAudioClips = hydratedOverlay.goalAudioClips + newlySeededClips,
+                    )
+                    repository.saveOverlayConfig(hydratedOverlay)
+                }
+                repository.markDefaultAudiosSeeded(unseededDefaults.mapTo(mutableSetOf()) { it.id })
+            }
+
             _uiState.update { current ->
                 current.copy(
                     match = current.match.copy(
@@ -85,7 +115,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         away = saved.matchDefaults.away,
                         stadiumName = saved.matchDefaults.stadiumName,
                     ),
-                    overlay = saved.overlay,
+                    overlay = hydratedOverlay,
                     streamSettings = saved.streamSettings,
                 )
             }
@@ -862,5 +892,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         previewReplayRecorder.release()
         goalAudioPlayer.release()
         broadcastEngine.release()
+    }
+
+    private data class BundledGoalAudio(
+        val id: String,
+        val displayName: String,
+        val fileName: String,
+        @RawRes val resId: Int,
+    )
+
+    companion object {
+        private val DEFAULT_GOAL_AUDIOS = listOf(
+            BundledGoalAudio(
+                id = "default_claudio_palma",
+                displayName = "Claudio Palma",
+                fileName = "default_claudio_palma.mp3",
+                resId = R.raw.goal_claudio_palma,
+            ),
+        )
     }
 }

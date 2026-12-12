@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.LocalMediaStorage
 import com.example.model.ConnectionTestState
 import com.example.model.OverlayConfig
 import com.example.model.SetupTab
@@ -24,6 +25,7 @@ import com.example.streaming.H264ReplayRingBuffer
 import com.example.ui.components.SetupModalSheet
 import com.example.ui.theme.SuenosTvTheme
 import com.example.viewmodel.StudioViewModel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -119,6 +121,23 @@ class StudioRobolectricTest {
         assertFalse(reset.clockRunning)
         assertNull(reset.activeGoalBanner)
         assertNull(reset.activeMatchIntro)
+    }
+
+    @Test
+    fun defaultGoalAudio_claudioPalmaIsExtractedFromRawResourcesAsPlayableFile() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val clip = LocalMediaStorage.persistBundledAudio(
+            context = app,
+            resId = R.raw.goal_claudio_palma,
+            clipId = "default_claudio_palma",
+            displayName = "Claudio Palma",
+            fileName = "default_claudio_palma.mp3",
+        )
+        assertNotNull("Bundled Claudio Palma MP3 must extract cleanly", clip)
+        assertEquals("Claudio Palma", clip?.displayName)
+        val resolvedFile = LocalMediaStorage.resolveExistingFile(clip?.fileUri)
+        assertNotNull("Extracted MP3 file must exist on disk", resolvedFile)
+        assertTrue("Extracted MP3 must be > 100 KB", (resolvedFile?.length() ?: 0L) > 100_000L)
     }
 
     // --- 3. Compose UI Verification (Clean YouTube Tab, Goal Audio Volume Slider, Fullscreen Text Editor) ---

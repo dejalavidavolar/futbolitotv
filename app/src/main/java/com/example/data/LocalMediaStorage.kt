@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.annotation.RawRes
 import com.example.model.GoalAudioClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -118,6 +119,39 @@ object LocalMediaStorage {
             GoalAudioClip(
                 id = id,
                 displayName = cleanDisplayName,
+                fileUri = Uri.fromFile(outFile).toString(),
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Extracts a bundled res/raw audio resource into private app storage so it behaves
+     * identically to user-uploaded goal audios (playable, live-mixed, and deletable).
+     */
+    suspend fun persistBundledAudio(
+        context: Context,
+        @RawRes resId: Int,
+        clipId: String,
+        displayName: String,
+        fileName: String,
+    ): GoalAudioClip? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, AUDIO_DIR).apply { if (!exists()) mkdirs() }
+            val outFile = File(dir, fileName)
+            if (!outFile.exists() || outFile.length() == 0L) {
+                context.resources.openRawResource(resId).use { src ->
+                    FileOutputStream(outFile).use { dst ->
+                        src.copyTo(dst, bufferSize = 16 * 1024)
+                    }
+                }
+            }
+            if (!outFile.exists() || outFile.length() == 0L) {
+                outFile.delete()
+                return@runCatching null
+            }
+            GoalAudioClip(
+                id = clipId,
+                displayName = displayName,
                 fileUri = Uri.fromFile(outFile).toString(),
             )
         }.getOrNull()
