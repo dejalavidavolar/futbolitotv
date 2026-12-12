@@ -4,29 +4,46 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -47,14 +64,12 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -62,17 +77,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -89,7 +106,6 @@ import com.example.R
 import com.example.model.ConnectionTestState
 import com.example.model.GoalAudioClip
 import com.example.model.GraphicsPack
-import com.example.model.MatchState
 import com.example.model.OverlayConfig
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
@@ -97,6 +113,8 @@ import com.example.model.StreamSettings
 import com.example.model.TeamInfo
 import com.example.model.VideoProfile
 import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.MenuDisplayFont
+import com.example.ui.theme.MenuSansFont
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ObsidianContainer
@@ -104,6 +122,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SoftSilver
+import com.example.ui.theme.StudioSansFont
 import com.example.ui.theme.TelemetryMonoFont
 
 private enum class ImagePickTarget {
@@ -112,16 +131,15 @@ private enum class ImagePickTarget {
 }
 
 /**
- * High-fluidity 4-tab Setup Sheet using granular state + virtualized LazyColumn:
+ * Ultra-fluid in-window 4-tab Setup Sheet (zero Popup/Dialog window creation lag):
  * 1. Partido (Modern Rival card + Stadium + Reiniciar partido)
  * 2. Gráficos y audio (Estilos selector + Scoreboard toggle + Auto goal replay + Goal audios)
  * 3. YouTube (Clean Direct RTMP + Upload Speed Test + 4 Video Profiles + Local Video Backup)
  * 4. Mi equipo (Modern Home team card with white-ring emblem & 2 numbered color circles)
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetupModalSheet(
-    activeTab: SetupTab,
+    activeTab: SetupTab?,
     homeTeam: TeamInfo,
     awayTeam: TeamInfo,
     stadiumName: String,
@@ -159,7 +177,12 @@ fun SetupModalSheet(
     onToggleSaveRecording: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isOpen = activeTab != null
+    var displayedTab by remember { mutableStateOf(activeTab ?: SetupTab.MATCH) }
+    if (activeTab != null) {
+        displayedTab = activeTab
+    }
+
     var pickTarget by remember { mutableStateOf<ImagePickTarget?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -190,151 +213,246 @@ fun SetupModalSheet(
         )
     }
 
-    // Static preview match for the Styles card so it never recomposes on match clock ticks
-    val previewMatch = remember(homeTeam, awayTeam) {
-        MatchState(
-            home = homeTeam.copy(score = homeTeam.score),
-            away = awayTeam.copy(score = awayTeam.score),
-            elapsedSeconds = 0,
-        )
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val animatedDragOffset by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = if (isDragging) tween(0) else spring(stiffness = Spring.StiffnessMedium),
+        label = "sheet_drag_offset",
+    )
+
+    LaunchedEffect(isOpen) {
+        if (!isOpen) {
+            dragOffsetPx = 0f
+            isDragging = false
+        }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = ObsidianSurface,
-        contentColor = Color.White,
-        dragHandle = null,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val sheetMaxHeight = (maxHeight * 0.90f).coerceAtLeast(280.dp)
+
+        // Smooth dimmed backdrop scrim
+        AnimatedVisibility(
+            visible = isOpen,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp).testTag("close_setup_sheet_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.action_close),
-                        tint = SoftSilver,
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+
+        // Smooth GPU-accelerated in-window bottom sheet
+        AnimatedVisibility(
+            visible = isOpen,
+            enter = slideInVertically(
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
+                initialOffsetY = { it },
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                animationSpec = tween(210, easing = FastOutSlowInEasing),
+                targetOffsetY = { it },
+            ) + fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .statusBarsPadding()
+                .imePadding(),
+        ) {
+            val scrollState = rememberScrollState()
+            LaunchedEffect(displayedTab) {
+                scrollState.scrollTo(0)
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 4 Segmented Pill Tabs: Partido | Gráficos y audio | YouTube | Mi equipo
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ObsidianContainer,
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = ObsidianSurface,
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .heightIn(max = sheetMaxHeight)
+                    .graphicsLayer {
+                        translationY = animatedDragOffset
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}, // Consume taps inside sheet so scrim doesn't dismiss
+                    ),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(4.dp),
-                ) {
-                    SetupTabPill(
-                        label = stringResource(R.string.tab_match),
-                        selected = activeTab == SetupTab.MATCH,
-                        tag = "tab_match",
-                        modifier = Modifier.weight(0.92f),
-                        onClick = { onSelectTab(SetupTab.MATCH) },
-                    )
-                    SetupTabPill(
-                        label = stringResource(R.string.tab_graphics),
-                        selected = activeTab == SetupTab.GRAPHICS,
-                        tag = "tab_graphics",
-                        modifier = Modifier.weight(1.36f),
-                        onClick = { onSelectTab(SetupTab.GRAPHICS) },
-                    )
-                    SetupTabPill(
-                        label = stringResource(R.string.tab_youtube),
-                        selected = activeTab == SetupTab.YOUTUBE_ECO,
-                        tag = "tab_youtube",
-                        modifier = Modifier.weight(0.92f),
-                        onClick = { onSelectTab(SetupTab.YOUTUBE_ECO) },
-                    )
-                    SetupTabPill(
-                        label = stringResource(R.string.tab_my_team),
-                        selected = activeTab == SetupTab.MY_TEAM,
-                        tag = "tab_my_team",
-                        modifier = Modifier.weight(0.96f),
-                        onClick = { onSelectTab(SetupTab.MY_TEAM) },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Virtualized LazyColumn keyed per tab for zero-jank tab switches & silky scrolling
-            key(activeTab) {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(top = 2.dp, bottom = 14.dp),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp),
                 ) {
-                    when (activeTab) {
-                        SetupTab.MATCH -> rivalMatchTabItems(
-                            awayTeam = awayTeam,
-                            stadiumName = stadiumName,
-                            onUpdateRival = { name, abbr, color, secColor, clear ->
-                                onUpdateTeam(false, name, abbr, color, secColor, clear)
-                            },
-                            onPickRivalLogo = { launchPhotoPicker(ImagePickTarget.AWAY_LOGO) },
-                            onUpdateStadiumName = onUpdateStadiumName,
-                            onResetMatch = onResetMatch,
+                    // Draggable header + subtle handle bar
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = rememberDraggableState { delta ->
+                                    isDragging = true
+                                    dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+                                },
+                                onDragStopped = { velocity ->
+                                    isDragging = false
+                                    if (dragOffsetPx > 140f || velocity > 900f) {
+                                        onDismiss()
+                                    } else {
+                                        dragOffsetPx = 0f
+                                    }
+                                },
+                            )
+                            .padding(top = 10.dp, bottom = 6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
                         )
-                        SetupTab.GRAPHICS -> graphicsSetupTabItems(
-                            previewMatch = previewMatch,
-                            overlay = overlay,
-                            playingPreviewAudioId = playingPreviewAudioId,
-                            onSelectGraphicsPack = onSelectGraphicsPack,
-                            onToggleShowScoreboard = onToggleShowScoreboard,
-                            onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
-                            onSelectGoalReplayDuration = onSelectGoalReplayDuration,
-                            onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
-                            onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                            onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
-                            onRemoveGoalAudioClip = onRemoveGoalAudioClip,
-                        )
-                        SetupTab.YOUTUBE_ECO -> youtubeSetupTabItems(
-                            streamSettings = streamSettings,
-                            connectionState = connectionState,
-                            connectionTest = connectionTest,
-                            onUpdateRtmpUrl = onUpdateRtmpUrl,
-                            onUpdateStreamKey = onUpdateStreamKey,
-                            onRunConnectionTest = onRunConnectionTest,
-                            onApplyRecommendedProfile = onApplyRecommendedProfile,
-                            onSelectVideoProfile = onSelectVideoProfile,
-                            onToggleSaveRecording = onToggleSaveRecording,
-                            onStartBroadcast = {
-                                onDismiss()
-                                onStartBroadcast()
-                            },
-                        )
-                        SetupTab.MY_TEAM -> myTeamTabItems(
-                            homeTeam = homeTeam,
-                            onUpdateHome = { name, abbr, color, secColor, clear ->
-                                onUpdateTeam(true, name, abbr, color, secColor, clear)
-                            },
-                            onPickHomeLogo = { launchPhotoPicker(ImagePickTarget.HOME_LOGO) },
-                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                            )
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("close_setup_sheet_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.action_close),
+                                    tint = SoftSilver,
+                                )
+                            }
+                        }
+                    }
+
+                    // 4 Segmented Pill Tabs: Partido | Gráficos y audio | YouTube | Mi equipo
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(4.dp),
+                        ) {
+                            SetupTabPill(
+                                label = stringResource(R.string.tab_match),
+                                selected = displayedTab == SetupTab.MATCH,
+                                tag = "tab_match",
+                                modifier = Modifier.weight(0.90f),
+                                onClick = { onSelectTab(SetupTab.MATCH) },
+                            )
+                            SetupTabPill(
+                                label = stringResource(R.string.tab_graphics),
+                                selected = displayedTab == SetupTab.GRAPHICS,
+                                tag = "tab_graphics",
+                                modifier = Modifier.weight(1.40f),
+                                onClick = { onSelectTab(SetupTab.GRAPHICS) },
+                            )
+                            SetupTabPill(
+                                label = stringResource(R.string.tab_youtube),
+                                selected = displayedTab == SetupTab.YOUTUBE_ECO,
+                                tag = "tab_youtube",
+                                modifier = Modifier.weight(0.92f),
+                                onClick = { onSelectTab(SetupTab.YOUTUBE_ECO) },
+                            )
+                            SetupTabPill(
+                                label = stringResource(R.string.tab_my_team),
+                                selected = displayedTab == SetupTab.MY_TEAM,
+                                tag = "tab_my_team",
+                                modifier = Modifier.weight(0.96f),
+                                onClick = { onSelectTab(SetupTab.MY_TEAM) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Lightweight zero-subcomposition vertical scroll body for locked 60/120fps tab switches & scrolling
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(scrollState)
+                            .padding(top = 2.dp, bottom = 18.dp),
+                    ) {
+                        when (displayedTab) {
+                            SetupTab.MATCH -> RivalMatchTabContent(
+                                awayTeam = awayTeam,
+                                stadiumName = stadiumName,
+                                onUpdateRival = { name, abbr, color, secColor, clear ->
+                                    onUpdateTeam(false, name, abbr, color, secColor, clear)
+                                },
+                                onPickRivalLogo = { launchPhotoPicker(ImagePickTarget.AWAY_LOGO) },
+                                onUpdateStadiumName = onUpdateStadiumName,
+                                onResetMatch = onResetMatch,
+                            )
+                            SetupTab.GRAPHICS -> GraphicsSetupTabContent(
+                                homeTeam = homeTeam,
+                                awayTeam = awayTeam,
+                                overlay = overlay,
+                                playingPreviewAudioId = playingPreviewAudioId,
+                                onSelectGraphicsPack = onSelectGraphicsPack,
+                                onToggleShowScoreboard = onToggleShowScoreboard,
+                                onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
+                                onSelectGoalReplayDuration = onSelectGoalReplayDuration,
+                                onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
+                                onPickGoalAudios = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                onTogglePreviewGoalAudio = onTogglePreviewGoalAudio,
+                                onRemoveGoalAudioClip = onRemoveGoalAudioClip,
+                            )
+                            SetupTab.YOUTUBE_ECO -> YoutubeSetupTabContent(
+                                streamSettings = streamSettings,
+                                connectionState = connectionState,
+                                connectionTest = connectionTest,
+                                onUpdateRtmpUrl = onUpdateRtmpUrl,
+                                onUpdateStreamKey = onUpdateStreamKey,
+                                onRunConnectionTest = onRunConnectionTest,
+                                onApplyRecommendedProfile = onApplyRecommendedProfile,
+                                onSelectVideoProfile = onSelectVideoProfile,
+                                onToggleSaveRecording = onToggleSaveRecording,
+                                onStartBroadcast = {
+                                    onDismiss()
+                                    onStartBroadcast()
+                                },
+                            )
+                            SetupTab.MY_TEAM -> MyTeamTabContent(
+                                homeTeam = homeTeam,
+                                onUpdateHome = { name, abbr, color, secColor, clear ->
+                                    onUpdateTeam(true, name, abbr, color, secColor, clear)
+                                },
+                                onPickHomeLogo = { launchPhotoPicker(ImagePickTarget.HOME_LOGO) },
+                            )
+                        }
                     }
                 }
             }
@@ -350,21 +468,32 @@ private fun SetupTabPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) PitchEmerald else Color.Transparent,
+        animationSpec = tween(160),
+        label = "tab_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) ObsidianBlack else SoftSilver,
+        animationSpec = tween(160),
+        label = "tab_text",
+    )
+
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) PitchEmerald else Color.Transparent,
+        color = bgColor,
         modifier = modifier
             .height(40.dp)
             .testTag(tag)
             .clip(RoundedCornerShape(10.dp))
             .clickable { onClick() },
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) ObsidianBlack else SoftSilver,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -372,7 +501,8 @@ private fun SetupTabPill(
     }
 }
 
-private fun LazyListScope.rivalMatchTabItems(
+@Composable
+private fun RivalMatchTabContent(
     awayTeam: TeamInfo,
     stadiumName: String,
     onUpdateRival: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
@@ -380,70 +510,67 @@ private fun LazyListScope.rivalMatchTabItems(
     onUpdateStadiumName: (String) -> Unit,
     onResetMatch: () -> Unit,
 ) {
-    item(key = "rival_title") {
-        SectionTitle(stringResource(R.string.section_rival_team))
-    }
+    SectionTitle(stringResource(R.string.section_rival_team))
 
-    item(key = "rival_card") {
-        TeamEditorCard(
-            label = stringResource(R.string.label_away_team),
-            team = awayTeam,
-            onNameChange = { onUpdateRival(it, null, null, null, false) },
-            onAbbrChange = { onUpdateRival(null, it, null, null, false) },
-            onPrimaryColorSelect = { onUpdateRival(null, null, it, null, false) },
-            onSecondaryColorSelect = { onUpdateRival(null, null, null, it, false) },
-            onPickLogo = onPickRivalLogo,
-            onClearLogo = { onUpdateRival(null, null, null, null, true) },
+    TeamEditorCard(
+        label = stringResource(R.string.label_away_team),
+        team = awayTeam,
+        onNameChange = { onUpdateRival(it, null, null, null, false) },
+        onAbbrChange = { onUpdateRival(null, it, null, null, false) },
+        onPrimaryColorSelect = { onUpdateRival(null, null, it, null, false) },
+        onSecondaryColorSelect = { onUpdateRival(null, null, null, it, false) },
+        onPickLogo = onPickRivalLogo,
+        onClearLogo = { onUpdateRival(null, null, null, null, true) },
+    )
+
+    OutlinedTextField(
+        value = stadiumName,
+        onValueChange = onUpdateStadiumName,
+        label = { Text(stringResource(R.string.label_stadium_name)) },
+        placeholder = { Text(stringResource(R.string.placeholder_stadium_name)) },
+        singleLine = true,
+        colors = studioTextFieldColors(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stadium_name_input"),
+    )
+
+    OutlinedButton(
+        onClick = onResetMatch,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("reset_match_button"),
+        border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
+    ) {
+        Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.action_reset_match),
+            style = MaterialTheme.typography.labelLarge,
         )
-    }
-
-    item(key = "stadium_input") {
-        OutlinedTextField(
-            value = stadiumName,
-            onValueChange = onUpdateStadiumName,
-            label = { Text(stringResource(R.string.label_stadium_name)) },
-            placeholder = { Text(stringResource(R.string.placeholder_stadium_name)) },
-            singleLine = true,
-            colors = studioTextFieldColors(),
-            modifier = Modifier.fillMaxWidth().testTag("stadium_name_input"),
-        )
-    }
-
-    item(key = "reset_match") {
-        OutlinedButton(
-            onClick = onResetMatch,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("reset_match_button"),
-            border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.55f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
-        ) {
-            Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.action_reset_match), fontWeight = FontWeight.SemiBold)
-        }
     }
 }
 
-private fun LazyListScope.myTeamTabItems(
+@Composable
+private fun MyTeamTabContent(
     homeTeam: TeamInfo,
     onUpdateHome: (name: String?, abbr: String?, color: Long?, secondaryColor: Long?, clearLogo: Boolean) -> Unit,
     onPickHomeLogo: () -> Unit,
 ) {
-    item(key = "my_team_title") {
-        SectionTitle(stringResource(R.string.section_my_team))
-    }
+    SectionTitle(stringResource(R.string.section_my_team))
 
-    item(key = "my_team_card") {
-        TeamEditorCard(
-            label = stringResource(R.string.label_home_team),
-            team = homeTeam,
-            onNameChange = { onUpdateHome(it, null, null, null, false) },
-            onAbbrChange = { onUpdateHome(null, it, null, null, false) },
-            onPrimaryColorSelect = { onUpdateHome(null, null, it, null, false) },
-            onSecondaryColorSelect = { onUpdateHome(null, null, null, it, false) },
-            onPickLogo = onPickHomeLogo,
-            onClearLogo = { onUpdateHome(null, null, null, null, true) },
-        )
-    }
+    TeamEditorCard(
+        label = stringResource(R.string.label_home_team),
+        team = homeTeam,
+        onNameChange = { onUpdateHome(it, null, null, null, false) },
+        onAbbrChange = { onUpdateHome(null, it, null, null, false) },
+        onPrimaryColorSelect = { onUpdateHome(null, null, it, null, false) },
+        onSecondaryColorSelect = { onUpdateHome(null, null, null, it, false) },
+        onPickLogo = onPickHomeLogo,
+        onClearLogo = { onUpdateHome(null, null, null, null, true) },
+    )
 }
 
 @Composable
@@ -474,7 +601,7 @@ private fun TeamEditorCard(
                 .fillMaxWidth()
                 .padding(14.dp),
         ) {
-            // Left: Selectable circular emblem with clean crisp white border
+            // Left: Selectable circular emblem with crisp solid white border
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(82.dp),
@@ -652,17 +779,19 @@ private fun NumberedColorCircleButton(
         ) {
             Text(
                 text = number,
-                fontFamily = TelemetryMonoFont,
+                fontFamily = MenuDisplayFont,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 color = labelColor,
             )
         }
     }
 }
 
-private fun LazyListScope.graphicsSetupTabItems(
-    previewMatch: MatchState,
+@Composable
+private fun GraphicsSetupTabContent(
+    homeTeam: TeamInfo,
+    awayTeam: TeamInfo,
     overlay: OverlayConfig,
     playingPreviewAudioId: String?,
     onSelectGraphicsPack: (GraphicsPack) -> Unit,
@@ -675,14 +804,9 @@ private fun LazyListScope.graphicsSetupTabItems(
     onRemoveGoalAudioClip: (String) -> Unit,
 ) {
     // 1. Broadcast Styles Selector ("Estilos")
-    item(key = "styles_title") {
-        SectionTitle(stringResource(R.string.section_graphics_packs))
-    }
+    SectionTitle(stringResource(R.string.section_graphics_packs))
 
-    items(
-        items = GraphicsPack.entries,
-        key = { "pack_${it.id}" },
-    ) { pack ->
+    GraphicsPack.entries.forEach { pack ->
         val selected = overlay.graphicsPack == pack
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -698,26 +822,28 @@ private fun LazyListScope.graphicsSetupTabItems(
                 .testTag("graphics_pack_${pack.id}"),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Static lightweight broadcast preview stage (scoreboard + ESPN logo in official proportions)
+                // Ultra-lightweight static preview stage (zero Animatable/LaunchedEffect overhead)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF040836))
-                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF040836), Color(0xFF07134F)),
+                            ),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        ChampionsScoreboardGraphic(
-                            match = previewMatch,
-                            scale = 0.68f,
+                        ChampionsStyleMiniPreview(
+                            homeTeam = homeTeam,
+                            awayTeam = awayTeam,
                         )
-                        Spacer(modifier = Modifier.width(18.dp))
-                        EspnBroadcastWatermark(height = 16.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        EspnBroadcastWatermark(height = 15.dp)
                     }
                 }
 
@@ -750,8 +876,8 @@ private fun LazyListScope.graphicsSetupTabItems(
                     if (selected) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = PitchEmerald.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
+                            color = PitchEmerald.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.65f)),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -779,83 +905,77 @@ private fun LazyListScope.graphicsSetupTabItems(
     }
 
     // 2. Scoreboard visibility toggle (fixed official proportional size)
-    item(key = "show_scoreboard_card") {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = ObsidianContainer,
-            border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Box(modifier = Modifier.padding(14.dp)) {
-                ToggleRow(
-                    title = stringResource(R.string.label_show_scoreboard),
-                    checked = overlay.showScoreboard,
-                    onCheckedChange = onToggleShowScoreboard,
-                )
-            }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_show_scoreboard),
+                checked = overlay.showScoreboard,
+                onCheckedChange = onToggleShowScoreboard,
+            )
         }
     }
 
     // 3. Automatic 10-15s Instant Goal Replay toggle + duration selector
-    item(key = "replay_section") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-            SectionTitle(stringResource(R.string.section_goal_replay))
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianContainer,
-                border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                    ToggleRow(
-                        title = stringResource(R.string.label_goal_replay_enabled),
-                        checked = overlay.goalReplayEnabled,
-                        onCheckedChange = onToggleGoalReplayEnabled,
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_goal_replay))
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_goal_replay_enabled),
+                checked = overlay.goalReplayEnabled,
+                onCheckedChange = onToggleGoalReplayEnabled,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_goal_replay),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
+            if (overlay.goalReplayEnabled) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Replay,
+                        contentDescription = null,
+                        tint = PitchEmerald,
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = stringResource(R.string.subtitle_goal_replay),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(R.string.label_goal_replay_duration),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = SoftSilver,
+                        modifier = Modifier.weight(1f),
                     )
-                    if (overlay.goalReplayEnabled) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Replay,
-                                contentDescription = null,
-                                tint = PitchEmerald,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.label_goal_replay_duration),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SoftSilver,
-                                modifier = Modifier.weight(1f),
-                            )
-                            listOf(10, 12, 15).forEach { seconds ->
-                                val selected = overlay.goalReplayDurationSec == seconds
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSelectGoalReplayDuration(seconds) },
-                                    label = {
-                                        Text(
-                                            text = "${seconds}s",
-                                            fontFamily = TelemetryMonoFont,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
-                                        selectedLabelColor = PitchEmerald,
-                                    ),
-                                    modifier = Modifier.testTag("goal_replay_duration_${seconds}s"),
+                    listOf(10, 12, 15).forEach { seconds ->
+                        val selected = overlay.goalReplayDurationSec == seconds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectGoalReplayDuration(seconds) },
+                            label = {
+                                Text(
+                                    text = "${seconds}s",
+                                    fontFamily = MenuSansFont,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 )
-                            }
-                        }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PitchEmerald.copy(alpha = 0.22f),
+                                selectedLabelColor = PitchEmerald,
+                            ),
+                            modifier = Modifier.testTag("goal_replay_duration_${seconds}s"),
+                        )
                     }
                 }
             }
@@ -863,105 +983,104 @@ private fun LazyListScope.graphicsSetupTabItems(
     }
 
     // 4. Random Goal Sound Effects Manager
-    item(key = "goal_audios_section") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-            SectionTitle(stringResource(R.string.section_goal_audios))
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianContainer,
-                border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth(),
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_goal_audios))
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_goal_audio_enabled),
+                checked = overlay.goalAudioEnabled,
+                onCheckedChange = onToggleGoalAudioEnabled,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_goal_audios),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
+
+            OutlinedButton(
+                onClick = onPickGoalAudios,
+                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("add_goal_audios_button"),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                    ToggleRow(
-                        title = stringResource(R.string.label_goal_audio_enabled),
-                        checked = overlay.goalAudioEnabled,
-                        onCheckedChange = onToggleGoalAudioEnabled,
-                    )
-                    Text(
-                        text = stringResource(R.string.subtitle_goal_audios),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftSilver,
-                    )
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.action_add_goal_audios),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
 
-                    OutlinedButton(
-                        onClick = onPickGoalAudios,
-                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("add_goal_audios_button"),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_add_goal_audios), fontWeight = FontWeight.SemiBold)
-                    }
-
-                    if (overlay.goalAudioClips.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.empty_goal_audios),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedSlate,
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            overlay.goalAudioClips.forEach { clip ->
-                                val isPlaying = playingPreviewAudioId == clip.id
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = ObsidianBlack,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isPlaying) PitchEmerald.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.5f),
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
+            if (overlay.goalAudioClips.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.empty_goal_audios),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    overlay.goalAudioClips.forEach { clip ->
+                        val isPlaying = playingPreviewAudioId == clip.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ObsidianBlack,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isPlaying) PitchEmerald.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.5f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MusicNote,
+                                    contentDescription = null,
+                                    tint = if (isPlaying) PitchEmerald else SoftSilver,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = clip.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onTogglePreviewGoalAudio(clip) },
+                                    modifier = Modifier.size(48.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.MusicNote,
-                                            contentDescription = null,
-                                            tint = if (isPlaying) PitchEmerald else SoftSilver,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = clip.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(
-                                            onClick = { onTogglePreviewGoalAudio(clip) },
-                                            modifier = Modifier.size(48.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                                contentDescription = stringResource(
-                                                    if (isPlaying) R.string.action_stop_audio else R.string.action_play_audio,
-                                                ),
-                                                tint = PitchEmerald,
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onRemoveGoalAudioClip(clip.id) },
-                                            modifier = Modifier.size(48.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.DeleteOutline,
-                                                contentDescription = stringResource(R.string.action_delete_audio),
-                                                tint = LiveCrimson,
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = stringResource(
+                                            if (isPlaying) R.string.action_stop_audio else R.string.action_play_audio,
+                                        ),
+                                        tint = PitchEmerald,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveGoalAudioClip(clip.id) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete_audio),
+                                        tint = LiveCrimson,
+                                    )
                                 }
                             }
                         }
@@ -972,7 +1091,95 @@ private fun LazyListScope.graphicsSetupTabItems(
     }
 }
 
-private fun LazyListScope.youtubeSetupTabItems(
+/**
+ * Pure-static, zero-Animatable miniature Champions scoreboard preview for instant tab switches.
+ */
+@Composable
+private fun ChampionsStyleMiniPreview(
+    homeTeam: TeamInfo,
+    awayTeam: TeamInfo,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .height(22.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(0xFF0A145A)),
+    ) {
+        // Mini white clock segment
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .height(22.dp)
+                .background(Color(0xFFF3F6FD))
+                .padding(horizontal = 7.dp),
+        ) {
+            Text(
+                text = "00:00",
+                fontFamily = StudioSansFont,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF050B42),
+                maxLines = 1,
+            )
+        }
+
+        // Home color bar + abbr
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(22.dp)
+                .background(Color(homeTeam.colorArgb)),
+        )
+        Text(
+            text = homeTeam.abbreviation.take(3).uppercase(),
+            fontFamily = StudioSansFont,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+
+        // Score strip
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .height(22.dp)
+                .background(Color(0xFF050A3B))
+                .padding(horizontal = 7.dp),
+        ) {
+            Text(
+                text = "${homeTeam.score}   ${awayTeam.score}",
+                fontFamily = StudioSansFont,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+
+        // Away abbr + color bar
+        Text(
+            text = awayTeam.abbreviation.take(3).uppercase(),
+            fontFamily = StudioSansFont,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(22.dp)
+                .background(Color(awayTeam.colorArgb)),
+        )
+    }
+}
+
+@Composable
+private fun YoutubeSetupTabContent(
     streamSettings: StreamSettings,
     connectionState: StreamConnectionState,
     connectionTest: ConnectionTestState,
@@ -985,103 +1192,90 @@ private fun LazyListScope.youtubeSetupTabItems(
     onStartBroadcast: () -> Unit,
 ) {
     // 1. Direct RTMP Streaming Card (clean, simple, reliable)
-    item(key = "rtmp_card") {
-        RtmpStreamingCard(
-            streamSettings = streamSettings,
-            connectionState = connectionState,
-            onUpdateRtmpUrl = onUpdateRtmpUrl,
-            onUpdateStreamKey = onUpdateStreamKey,
-            onStartBroadcast = onStartBroadcast,
-        )
-    }
+    RtmpStreamingCard(
+        streamSettings = streamSettings,
+        connectionState = connectionState,
+        onUpdateRtmpUrl = onUpdateRtmpUrl,
+        onUpdateStreamKey = onUpdateStreamKey,
+        onStartBroadcast = onStartBroadcast,
+    )
 
     // 2. Real Upload Connection Speed Test + Recommended Stream Mode
-    item(key = "speed_test_card") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-            SectionTitle(stringResource(R.string.section_connection_test))
-            ConnectionSpeedTestCard(
-                test = connectionTest,
-                activeProfile = streamSettings.videoProfile,
-                onRunConnectionTest = onRunConnectionTest,
-                onApplyRecommendedProfile = onApplyRecommendedProfile,
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_connection_test))
+    ConnectionSpeedTestCard(
+        test = connectionTest,
+        activeProfile = streamSettings.videoProfile,
+        onRunConnectionTest = onRunConnectionTest,
+        onApplyRecommendedProfile = onApplyRecommendedProfile,
+    )
+
+    // 3. 4 Explicit Video Profiles (720p 30/60, 1080p 30/60) with Recommended Badge
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_video_profile))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            VideoProfileCard(
+                title = stringResource(R.string.profile_720_30_title),
+                subtitle = stringResource(R.string.profile_720_30_desc),
+                selected = streamSettings.videoProfile == VideoProfile.HD_720_30,
+                isRecommended = connectionTest.recommendedProfile == VideoProfile.HD_720_30,
+                tag = "profile_720_30",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.HD_720_30) },
+            )
+            VideoProfileCard(
+                title = stringResource(R.string.profile_720_60_title),
+                subtitle = stringResource(R.string.profile_720_60_desc),
+                selected = streamSettings.videoProfile == VideoProfile.HD_720_60,
+                isRecommended = connectionTest.recommendedProfile == VideoProfile.HD_720_60,
+                tag = "profile_720_60",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.HD_720_60) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            VideoProfileCard(
+                title = stringResource(R.string.profile_1080_30_title),
+                subtitle = stringResource(R.string.profile_1080_30_desc),
+                selected = streamSettings.videoProfile == VideoProfile.FHD_1080_30,
+                isRecommended = connectionTest.recommendedProfile == VideoProfile.FHD_1080_30,
+                tag = "profile_1080_30",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_30) },
+            )
+            VideoProfileCard(
+                title = stringResource(R.string.profile_1080_60_title),
+                subtitle = stringResource(R.string.profile_1080_60_desc),
+                selected = streamSettings.videoProfile == VideoProfile.FHD_1080_60,
+                isRecommended = connectionTest.recommendedProfile == VideoProfile.FHD_1080_60,
+                tag = "profile_1080_60",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_60) },
             )
         }
     }
 
-    // 3. 4 Explicit Video Profiles (720p 30/60, 1080p 30/60) with Recommended Badge
-    item(key = "video_profiles_section") {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-            Spacer(modifier = Modifier.height(2.dp))
-            SectionTitle(stringResource(R.string.section_video_profile))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                VideoProfileCard(
-                    title = stringResource(R.string.profile_720_30_title),
-                    subtitle = stringResource(R.string.profile_720_30_desc),
-                    selected = streamSettings.videoProfile == VideoProfile.HD_720_30,
-                    isRecommended = connectionTest.recommendedProfile == VideoProfile.HD_720_30,
-                    tag = "profile_720_30",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectVideoProfile(VideoProfile.HD_720_30) },
-                )
-                VideoProfileCard(
-                    title = stringResource(R.string.profile_720_60_title),
-                    subtitle = stringResource(R.string.profile_720_60_desc),
-                    selected = streamSettings.videoProfile == VideoProfile.HD_720_60,
-                    isRecommended = connectionTest.recommendedProfile == VideoProfile.HD_720_60,
-                    tag = "profile_720_60",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectVideoProfile(VideoProfile.HD_720_60) },
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                VideoProfileCard(
-                    title = stringResource(R.string.profile_1080_30_title),
-                    subtitle = stringResource(R.string.profile_1080_30_desc),
-                    selected = streamSettings.videoProfile == VideoProfile.FHD_1080_30,
-                    isRecommended = connectionTest.recommendedProfile == VideoProfile.FHD_1080_30,
-                    tag = "profile_1080_30",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_30) },
-                )
-                VideoProfileCard(
-                    title = stringResource(R.string.profile_1080_60_title),
-                    subtitle = stringResource(R.string.profile_1080_60_desc),
-                    selected = streamSettings.videoProfile == VideoProfile.FHD_1080_60,
-                    isRecommended = connectionTest.recommendedProfile == VideoProfile.FHD_1080_60,
-                    tag = "profile_1080_60",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectVideoProfile(VideoProfile.FHD_1080_60) },
-                )
-            }
-        }
-    }
-
     // 4. Automatic Local Device Backup During Live Stream
-    item(key = "local_recording_section") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-            SectionTitle(stringResource(R.string.section_local_recording))
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianContainer,
-                border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                    ToggleRow(
-                        title = stringResource(R.string.label_save_recording),
-                        checked = streamSettings.saveRecordingToDevice,
-                        onCheckedChange = onToggleSaveRecording,
-                    )
-                    Text(
-                        text = stringResource(R.string.subtitle_save_recording),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftSilver,
-                    )
-                }
-            }
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
+    SectionTitle(stringResource(R.string.section_local_recording))
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.label_save_recording),
+                checked = streamSettings.saveRecordingToDevice,
+                onCheckedChange = onToggleSaveRecording,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_save_recording),
+                style = MaterialTheme.typography.bodySmall,
+                color = SoftSilver,
+            )
         }
     }
 }
@@ -1140,7 +1334,9 @@ private fun RtmpStreamingCard(
                     label = { Text(stringResource(R.string.label_rtmp_url)) },
                     singleLine = true,
                     colors = studioTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().testTag("rtmp_url_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rtmp_url_input"),
                 )
 
                 OutlinedTextField(
@@ -1171,7 +1367,9 @@ private fun RtmpStreamingCard(
                         }
                     },
                     colors = studioTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().testTag("stream_key_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stream_key_input"),
                 )
 
                 Button(
@@ -1183,7 +1381,10 @@ private fun RtmpStreamingCard(
                         disabledContainerColor = SlateOutline.copy(alpha = 0.35f),
                         disabledContentColor = MutedSlate,
                     ),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sheet_go_live_button"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("sheet_go_live_button"),
                 ) {
                     Icon(
                         imageVector = if (isLiveRtmp) Icons.Filled.Stop else Icons.Filled.LiveTv,
@@ -1193,6 +1394,7 @@ private fun RtmpStreamingCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(if (isLiveRtmp) R.string.action_stop_live else R.string.action_go_live),
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -1223,7 +1425,10 @@ private fun ConnectionSpeedTestCard(
                 enabled = !test.isTesting,
                 border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = PitchEmerald),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("run_speed_test_button"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("run_speed_test_button"),
             ) {
                 if (test.isTesting) {
                     CircularProgressIndicator(
@@ -1232,11 +1437,17 @@ private fun ConnectionSpeedTestCard(
                         color = PitchEmerald,
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(stringResource(R.string.action_testing_connection), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.action_testing_connection),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 } else {
                     Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_run_speed_test), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.action_run_speed_test),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
 
@@ -1277,7 +1488,9 @@ private fun ConnectionSpeedTestCard(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1301,7 +1514,9 @@ private fun ConnectionSpeedTestCard(
                                 disabledContainerColor = PitchEmerald.copy(alpha = 0.20f),
                                 disabledContentColor = PitchEmerald,
                             ),
-                            modifier = Modifier.height(40.dp).testTag("apply_recommended_profile_button"),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("apply_recommended_profile_button"),
                         ) {
                             if (isAlreadyApplied) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1409,7 +1624,7 @@ private fun VideoProfileCard(
                     ) {
                         Text(
                             text = stringResource(R.string.badge_recommended),
-                            fontSize = 10.sp,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = PitchEmerald,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1432,9 +1647,10 @@ private fun VideoProfileCard(
 @Composable
 private fun SectionTitle(text: String) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MutedSlate,
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = SoftSilver,
     )
 }
 
@@ -1452,8 +1668,11 @@ private fun ToggleRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
             color = Color.White,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
         )
         Switch(
             checked = checked,

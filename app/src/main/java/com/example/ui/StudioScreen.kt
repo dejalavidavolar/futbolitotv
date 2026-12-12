@@ -147,6 +147,20 @@ fun StudioScreen(
         state.connectionState is StreamConnectionState.Connecting ||
         state.connectionState is StreamConnectionState.Reconnecting
 
+    val onStartPreviewReplay = remember(viewModel) { viewModel::startPreviewReplayRecorder }
+    val onStopPreviewReplay = remember(viewModel) { viewModel::stopPreviewReplayRecorder }
+    val onTapScreen = remember(viewModel) { viewModel::toggleHudVisibility }
+    val onPinchZoom = remember(viewModel) { viewModel::setZoomRatio }
+    val onReplayFinished = remember(viewModel) { viewModel::onReplayPlaybackFinished }
+    val onToggleEcoScreen = remember(viewModel) { { viewModel.setEcoScreenActive(true) } }
+    val onUnlockEcoScreen = remember(viewModel) { { viewModel.setEcoScreenActive(false) } }
+    val onOpenSettings = remember(viewModel) { viewModel::openSetupSheet }
+    val onCloseSettings = remember(viewModel) { viewModel::closeSetupSheet }
+    val onAdjustScore = remember(viewModel) { viewModel::adjustScore }
+    val onToggleClock = remember(viewModel) { viewModel::toggleMatchClock }
+    val onDismissError = remember(viewModel) { viewModel::dismissStreamError }
+    val onDismissSavedNotice = remember(viewModel) { viewModel::dismissSavedRecordingNotice }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + replay buffer)
         CameraViewfinder(
@@ -157,16 +171,16 @@ fun StudioScreen(
             enablePreviewReplayBuffer = state.overlay.goalReplayEnabled && !state.ecoScreenActive,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
             previewReplaySurfaceProvider = viewModel.previewReplayRecorder.surfaceProvider,
-            onStartPreviewReplay = { profile -> viewModel.startPreviewReplayRecorder(profile) },
-            onStopPreviewReplay = { viewModel.stopPreviewReplayRecorder() },
-            onTapScreen = { viewModel.toggleHudVisibility() },
-            onPinchZoom = { viewModel.setZoomRatio(it) },
+            onStartPreviewReplay = onStartPreviewReplay,
+            onStopPreviewReplay = onStopPreviewReplay,
+            onTapScreen = onTapScreen,
+            onPinchZoom = onPinchZoom,
         )
 
         // Layer 1.5: Instant 10-15s Goal Replay Video Overlay (auto-returns to live camera when done)
         ReplayVideoOverlay(
             replayState = state.replayPlaybackState,
-            onReplayFinished = { replayId -> viewModel.onReplayPlaybackFinished(replayId) },
+            onReplayFinished = onReplayFinished,
         )
 
         // Layer 2 & 3: Skip on-screen overlays & HUD during Eco Screen (live stream & backup MP4 still burn overlays via hardware encoder!)
@@ -181,7 +195,7 @@ fun StudioScreen(
             )
 
             // Non-blocking compact Camera Permission prompt if pending
-            if (!hasCameraPermission && state.hudVisible) {
+            if (!hasCameraPermission && state.hudVisible && state.setupSheetTab == null) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = ObsidianBlack.copy(alpha = 0.86f),
@@ -237,36 +251,24 @@ fun StudioScreen(
                 }
             }
 
-            // Layer 3: Ultra-minimalist tap-to-reveal HUD (skipped while Setup Sheet is open to reduce overdraw)
-            if (state.setupSheetTab == null) {
-                MinimalistHudLayer(
-                    state = state,
-                    onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
-                    onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
-                    onSelectZoom = { viewModel.setZoomRatio(it) },
-                    onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
-                    onToggleClock = { viewModel.toggleMatchClock() },
-                    onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
-                    onDismissError = { viewModel.dismissStreamError() },
-                    onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-                )
-            }
-        }
-
-        // Layer 4: AMOLED Eco Screen Black-Out (1-tap anywhere to exit)
-        if (state.ecoScreenActive) {
-            EcoScreenBlackoutOverlay(
+            // Layer 3: Ultra-minimalist tap-to-reveal HUD (stays mounted so bottom bar glides out smoothly when Settings opens)
+            MinimalistHudLayer(
                 state = state,
-                onUnlock = { viewModel.setEcoScreenActive(false) },
+                onToggleEcoScreen = onToggleEcoScreen,
+                onOpenSettings = onOpenSettings,
+                onSelectZoom = onPinchZoom,
+                onAdjustScore = onAdjustScore,
+                onToggleClock = onToggleClock,
+                onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
+                onDismissError = onDismissError,
+                onDismissSavedNotice = onDismissSavedNotice,
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             )
         }
-    }
 
-    // Unified 4-Tab Setup Modal Sheet (receives granular state so clock ticks never cause menu jank)
-    state.setupSheetTab?.let { activeTab ->
+        // Layer 3.5: GPU-accelerated in-window 4-Tab Setup Sheet (zero Popup/Dialog creation jank)
         SetupModalSheet(
-            activeTab = activeTab,
+            activeTab = state.setupSheetTab,
             homeTeam = state.match.home,
             awayTeam = state.match.away,
             stadiumName = state.match.stadiumName,
@@ -275,29 +277,41 @@ fun StudioScreen(
             connectionState = state.connectionState,
             connectionTest = state.connectionTest,
             playingPreviewAudioId = state.playingPreviewAudioId,
-            onSelectTab = { viewModel.openSetupSheet(it) },
-            onDismiss = { viewModel.closeSetupSheet() },
-            onUpdateTeam = { isHome, name, abbr, color, secondaryColor, clearLogo ->
-                viewModel.updateTeam(isHome, name, abbr, color, secondaryColor, clearLogo)
+            onSelectTab = onOpenSettings,
+            onDismiss = onCloseSettings,
+            onUpdateTeam = remember(viewModel) { viewModel::updateTeam },
+            onPickTeamLogo = remember(viewModel) { viewModel::persistPickedTeamLogo },
+            onUpdateStadiumName = remember(viewModel) { viewModel::updateStadiumName },
+            onResetMatch = remember(viewModel) { viewModel::resetMatch },
+            onSelectGraphicsPack = remember(viewModel) { viewModel::selectGraphicsPack },
+            onToggleShowScoreboard = remember(viewModel) {
+                { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } }
             },
-            onPickTeamLogo = { isHome, uri -> viewModel.persistPickedTeamLogo(isHome, uri) },
-            onUpdateStadiumName = { stadium -> viewModel.updateStadiumName(stadium) },
-            onResetMatch = { viewModel.resetMatch() },
-            onSelectGraphicsPack = { pack -> viewModel.selectGraphicsPack(pack) },
-            onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
-            onToggleGoalReplayEnabled = { enabled -> viewModel.toggleGoalReplayEnabled(enabled) },
-            onSelectGoalReplayDuration = { sec -> viewModel.updateGoalReplayDuration(sec) },
-            onToggleGoalAudioEnabled = { enabled -> viewModel.toggleGoalAudioEnabled(enabled) },
-            onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
-            onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },
-            onRemoveGoalAudioClip = { clipId -> viewModel.removeGoalAudioClip(clipId) },
-            onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
-            onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
-            onRunConnectionTest = { viewModel.runConnectionSpeedTest() },
-            onApplyRecommendedProfile = { viewModel.applyRecommendedVideoProfile() },
-            onSelectVideoProfile = { viewModel.selectVideoProfile(it) },
-            onToggleSaveRecording = { enabled -> viewModel.toggleSaveRecordingToDevice(enabled) },
+            onToggleGoalReplayEnabled = remember(viewModel) { viewModel::toggleGoalReplayEnabled },
+            onSelectGoalReplayDuration = remember(viewModel) { viewModel::updateGoalReplayDuration },
+            onToggleGoalAudioEnabled = remember(viewModel) { viewModel::toggleGoalAudioEnabled },
+            onAddGoalAudioClips = remember(viewModel) { viewModel::addGoalAudioClips },
+            onTogglePreviewGoalAudio = remember(viewModel) { viewModel::togglePreviewGoalAudio },
+            onRemoveGoalAudioClip = remember(viewModel) { viewModel::removeGoalAudioClip },
+            onUpdateRtmpUrl = remember(viewModel) {
+                { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } }
+            },
+            onUpdateStreamKey = remember(viewModel) {
+                { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } }
+            },
+            onRunConnectionTest = remember(viewModel) { viewModel::runConnectionSpeedTest },
+            onApplyRecommendedProfile = remember(viewModel) { viewModel::applyRecommendedVideoProfile },
+            onSelectVideoProfile = remember(viewModel) { viewModel::selectVideoProfile },
+            onToggleSaveRecording = remember(viewModel) { viewModel::toggleSaveRecordingToDevice },
             onStartBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
         )
+
+        // Layer 4: AMOLED Eco Screen Black-Out (1-tap anywhere to exit)
+        if (state.ecoScreenActive) {
+            EcoScreenBlackoutOverlay(
+                state = state,
+                onUnlock = onUnlockEcoScreen,
+            )
+        }
     }
 }

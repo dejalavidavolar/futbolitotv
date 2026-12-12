@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -103,12 +104,15 @@ fun MinimalistHudLayer(
     onDismissSavedNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isSetupOpen = state.setupSheetTab != null
+    val showHudControls = state.hudVisible && !state.ecoScreenActive && !isSetupOpen
+
     Box(modifier = modifier.fillMaxSize()) {
         // Subtle live / recording elapsed indicator when HUD is hidden
         AnimatedVisibility(
-            visible = !state.hudVisible && !state.ecoScreenActive,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = !state.hudVisible && !state.ecoScreenActive && !isSetupOpen,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 14.dp),
@@ -257,11 +261,11 @@ fun MinimalistHudLayer(
             }
         }
 
-        // Right-edge smooth Zoom Selector (visible with HUD)
+        // Right-edge smooth Zoom Selector (glides out smoothly when Settings opens)
         AnimatedVisibility(
-            visible = state.hudVisible && !state.ecoScreenActive,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = showHudControls,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 14.dp),
@@ -308,11 +312,13 @@ fun MinimalistHudLayer(
             }
         }
 
-        // Bottom Floating Studio Controls (appears/disappears cleanly on screen tap)
+        // Bottom Floating Studio Controls (glides smoothly out when Settings opens or HUD hides)
         AnimatedVisibility(
-            visible = state.hudVisible && !state.ecoScreenActive,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            visible = showHudControls,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(210, easing = FastOutSlowInEasing)) { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -594,6 +600,7 @@ private fun LiveElapsedText(liveState: StreamConnectionState.Live) {
     Text(
         text = "$prefix %02d:%02d".format(mins, secs),
         style = MaterialTheme.typography.labelMedium,
+        fontFamily = TelemetryMonoFont,
         fontWeight = FontWeight.Bold,
         color = Color.White,
     )

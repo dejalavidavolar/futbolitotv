@@ -10,21 +10,22 @@ import com.example.R
 
 val BroadcastDisplayFont = FontFamily(
     Font(R.font.barlow_condensed, FontWeight.Normal),
-    Font(R.font.barlow_condensed, FontWeight.SemiBold),
-    Font(R.font.barlow_condensed, FontWeight.Bold),
 )
 
 val StudioSansFont = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+)
+
+val MenuDisplayFont = FontFamily(
+    Font(R.font.outfit, FontWeight.Normal),
+)
+
+val MenuSansFont = FontFamily(
+    Font(R.font.inter, FontWeight.Normal),
 )
 
 val TelemetryMonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono, FontWeight.Medium),
-    Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
 val SuenosTypography = Typography(
@@ -33,72 +34,76 @@ val SuenosTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 44.sp,
         lineHeight = 48.sp,
-        letterSpacing = 0.5.sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = BroadcastDisplayFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 32.sp,
         letterSpacing = 0.4.sp,
     ),
-    titleLarge = TextStyle(
-        fontFamily = StudioSansFont,
+    headlineMedium = TextStyle(
+        fontFamily = MenuDisplayFont,
         fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = MenuDisplayFont,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuDisplayFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
+        letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.2.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
+        letterSpacing = 0.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.1.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = StudioSansFont,
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.3.sp,
+        letterSpacing = 0.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = TelemetryMonoFont,
+        fontFamily = MenuSansFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = MenuSansFont,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.4.sp,
-        fontFeatureSettings = "tnum",
-    ),
-    labelSmall = TextStyle(
-        fontFamily = StudioSansFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.2.sp,
     ),
 )
