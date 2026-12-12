@@ -48,6 +48,15 @@ class RtmpPublisher {
     private val sendLock = Any()
     private val bytesSentWindow = AtomicLong(0L)
 
+    // Reusable direct-access buffer guarded by sendLock to eliminate per-frame GC allocations at 30/60fps
+    private class ReusableByteBuffer(initialCapacity: Int) : ByteArrayOutputStream(initialCapacity) {
+        fun rawBuffer(): ByteArray = buf
+        fun length(): Int = count
+    }
+
+    private val videoScratch = ReusableByteBuffer(64 * 1024)
+    private val audioScratch = ReusableByteBuffer(4 * 1024)
+
     private var inChunkSize = 128
     private var outChunkSize = 128
     private var publishStreamId = 1
@@ -112,17 +121,25 @@ class RtmpPublisher {
     }
 
     fun sendVideoFrame(annexBData: ByteArray, timestampMs: Int, isKeyFrame: Boolean) {
-        if (!connected.get()) return
-        val avccBody = annexBToAvcc(annexBData)
-        if (avccBody.isEmpty()) return
-        val payload = ByteArray(5 + avccBody.size)
-        payload[0] = if (isKeyFrame) 0x17 else 0x27
-        payload[1] = 0x01 // AVC NALU
-        payload[2] = 0x00
-        payload[3] = 0x00
-        payload[4] = 0x00
-        System.arraycopy(avccBody, 0, payload, 5, avccBody.size)
-        writeChunk(CSID_VIDEO, timestampMs.coerceAtLeast(0), MSG_VIDEO, publishStreamId, payload)
+        if (!connected.get() || annexBData.isEmpty()) return
+        synchronized(sendLock) {
+            videoScratch.reset()
+            videoScratch.write(if (isKeyFrame) 0x17 else 0x27)
+            videoScratch.write(0x01) // AVC NALU
+            videoScratch.write(0x00)
+            videoScratch.write(0x00)
+            videoScratch.write(0x00)
+            val wroteNalus = writeAnnexBAsAvcc(annexBData, videoScratch)
+            if (!wroteNalus) return
+            writeChunkLocked(
+                csid = CSID_VIDEO,
+                timestampMs = timestampMs.coerceAtLeast(0),
+                msgType = MSG_VIDEO,
+                msgStreamId = publishStreamId,
+                data = videoScratch.rawBuffer(),
+                length = videoScratch.length(),
+            )
+        }
     }
 
     fun sendAacSequenceHeader(audioSpecificConfig: ByteArray) {
@@ -136,11 +153,20 @@ class RtmpPublisher {
 
     fun sendAudioFrame(rawAac: ByteArray, timestampMs: Int) {
         if (!connected.get() || rawAac.isEmpty()) return
-        val payload = ByteArray(2 + rawAac.size)
-        payload[0] = 0xAF.toByte()
-        payload[1] = 0x01 // Raw AAC frame
-        System.arraycopy(rawAac, 0, payload, 2, rawAac.size)
-        writeChunk(CSID_AUDIO, timestampMs.coerceAtLeast(0), MSG_AUDIO, publishStreamId, payload)
+        synchronized(sendLock) {
+            audioScratch.reset()
+            audioScratch.write(0xAF)
+            audioScratch.write(0x01) // Raw AAC frame
+            audioScratch.write(rawAac, 0, rawAac.size)
+            writeChunkLocked(
+                csid = CSID_AUDIO,
+                timestampMs = timestampMs.coerceAtLeast(0),
+                msgType = MSG_AUDIO,
+                msgStreamId = publishStreamId,
+                data = audioScratch.rawBuffer(),
+                length = audioScratch.length(),
+            )
+        }
     }
 
     fun disconnect() {
@@ -343,37 +369,48 @@ class RtmpPublisher {
 
     private fun writeChunk(csid: Int, timestampMs: Int, msgType: Int, msgStreamId: Int, data: ByteArray) {
         synchronized(sendLock) {
-            val out = output ?: throw IOException("Conexión RTMP cerrada")
-            val useExtTs = timestampMs >= 0xFFFFFF
-            val tsField = if (useExtTs) 0xFFFFFF else timestampMs
-
-            // Type 0 header
-            out.write((0 shl 6) or (csid and 0x3F))
-            writeUint24(out, tsField)
-            writeUint24(out, data.size)
-            out.write(msgType)
-            // Message stream ID in little-endian
-            out.write(msgStreamId and 0xFF)
-            out.write((msgStreamId ushr 8) and 0xFF)
-            out.write((msgStreamId ushr 16) and 0xFF)
-            out.write((msgStreamId ushr 24) and 0xFF)
-            if (useExtTs) {
-                writeUint32BE(out, timestampMs)
-            }
-
-            var offset = 0
-            while (offset < data.size) {
-                if (offset > 0) {
-                    out.write((3 shl 6) or (csid and 0x3F))
-                    if (useExtTs) writeUint32BE(out, timestampMs)
-                }
-                val chunk = minOf(outChunkSize, data.size - offset)
-                out.write(data, offset, chunk)
-                offset += chunk
-            }
-            out.flush()
-            bytesSentWindow.addAndGet(data.size.toLong() + 12L)
+            writeChunkLocked(csid, timestampMs, msgType, msgStreamId, data, data.size)
         }
+    }
+
+    private fun writeChunkLocked(
+        csid: Int,
+        timestampMs: Int,
+        msgType: Int,
+        msgStreamId: Int,
+        data: ByteArray,
+        length: Int,
+    ) {
+        val out = output ?: throw IOException("Conexión RTMP cerrada")
+        val useExtTs = timestampMs >= 0xFFFFFF
+        val tsField = if (useExtTs) 0xFFFFFF else timestampMs
+
+        // Type 0 header
+        out.write((0 shl 6) or (csid and 0x3F))
+        writeUint24(out, tsField)
+        writeUint24(out, length)
+        out.write(msgType)
+        // Message stream ID in little-endian
+        out.write(msgStreamId and 0xFF)
+        out.write((msgStreamId ushr 8) and 0xFF)
+        out.write((msgStreamId ushr 16) and 0xFF)
+        out.write((msgStreamId ushr 24) and 0xFF)
+        if (useExtTs) {
+            writeUint32BE(out, timestampMs)
+        }
+
+        var offset = 0
+        while (offset < length) {
+            if (offset > 0) {
+                out.write((3 shl 6) or (csid and 0x3F))
+                if (useExtTs) writeUint32BE(out, timestampMs)
+            }
+            val chunk = minOf(outChunkSize, length - offset)
+            out.write(data, offset, chunk)
+            offset += chunk
+        }
+        out.flush()
+        bytesSentWindow.addAndGet(length.toLong() + 12L)
     }
 
     private fun buildAvcDecoderConfig(sps: ByteArray, pps: ByteArray): ByteArray {
@@ -406,8 +443,8 @@ class RtmpPublisher {
         return nalu
     }
 
-    private fun annexBToAvcc(data: ByteArray): ByteArray {
-        val nalus = mutableListOf<ByteArray>()
+    private fun writeAnnexBAsAvcc(data: ByteArray, out: ByteArrayOutputStream): Boolean {
+        var wroteAny = false
         var i = 0
         var naluStart = -1
         while (i < data.size) {
@@ -417,7 +454,8 @@ class RtmpPublisher {
                 data[i + 2] == 1.toByte()
             if (is4 || is3) {
                 if (naluStart >= 0 && i > naluStart) {
-                    nalus.add(data.copyOfRange(naluStart, i))
+                    writeLengthPrefixedNalu(data, naluStart, i - naluStart, out)
+                    wroteAny = true
                 }
                 i += if (is4) 4 else 3
                 naluStart = i
@@ -426,21 +464,21 @@ class RtmpPublisher {
             }
         }
         if (naluStart >= 0 && naluStart < data.size) {
-            nalus.add(data.copyOfRange(naluStart, data.size))
-        } else if (nalus.isEmpty() && data.isNotEmpty()) {
-            nalus.add(data)
+            writeLengthPrefixedNalu(data, naluStart, data.size - naluStart, out)
+            wroteAny = true
+        } else if (!wroteAny && data.isNotEmpty()) {
+            writeLengthPrefixedNalu(data, 0, data.size, out)
+            wroteAny = true
         }
+        return wroteAny
+    }
 
-        val baos = ByteArrayOutputStream(data.size + 16)
-        for (nalu in nalus) {
-            val len = nalu.size
-            baos.write((len ushr 24) and 0xFF)
-            baos.write((len ushr 16) and 0xFF)
-            baos.write((len ushr 8) and 0xFF)
-            baos.write(len and 0xFF)
-            baos.write(nalu)
-        }
-        return baos.toByteArray()
+    private fun writeLengthPrefixedNalu(data: ByteArray, offset: Int, len: Int, out: ByteArrayOutputStream) {
+        out.write((len ushr 24) and 0xFF)
+        out.write((len ushr 16) and 0xFF)
+        out.write((len ushr 8) and 0xFF)
+        out.write(len and 0xFF)
+        out.write(data, offset, len)
     }
 
     private fun writeAmfString(out: ByteArrayOutputStream, value: String) {

@@ -168,85 +168,88 @@ fun StudioScreen(
             onReplayFinished = { replayId -> viewModel.onReplayPlaybackFinished(replayId) },
         )
 
-        // Layer 2: Broadcast TV Overlays (Scoreboard + Movable Watermark + Intro + REPETICIÓN + UCL Transition Wipe)
-        BroadcastOverlayLayer(
-            match = state.match,
-            overlay = state.overlay,
-            connectionState = state.connectionState,
-            replayTransition = state.replayTransition,
-            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-        )
+        // Layer 2 & 3: Skip on-screen overlays & HUD during Eco Screen (live stream & backup MP4 still burn overlays via hardware encoder!)
+        if (!state.ecoScreenActive) {
+            // Layer 2: Broadcast TV Overlays (Scoreboard + Movable Watermark + Intro + REPETICIÓN + UCL Transition Wipe)
+            BroadcastOverlayLayer(
+                match = state.match,
+                overlay = state.overlay,
+                connectionState = state.connectionState,
+                replayTransition = state.replayTransition,
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            )
 
-        // Non-blocking compact Camera Permission prompt if pending
-        if (!hasCameraPermission && state.hudVisible && !state.ecoScreenActive) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = ObsidianBlack.copy(alpha = 0.86f),
-                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 360.dp),
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(20.dp),
+            // Non-blocking compact Camera Permission prompt if pending
+            if (!hasCameraPermission && state.hudVisible) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ObsidianBlack.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .widthIn(max = 360.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Videocam,
-                        contentDescription = null,
-                        tint = PitchEmerald,
-                        modifier = Modifier.size(34.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.camera_permission_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = stringResource(R.string.camera_permission_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SoftSilver,
-                    )
-                    Button(
-                        onClick = {
-                            permissionLauncher.launch(
-                                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PitchEmerald,
-                            contentColor = ObsidianBlack,
-                        ),
-                        modifier = Modifier.testTag("grant_camera_button"),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(20.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.action_grant_camera),
-                                fontWeight = FontWeight.Bold,
-                            )
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = null,
+                            tint = PitchEmerald,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.camera_permission_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = stringResource(R.string.camera_permission_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SoftSilver,
+                        )
+                        Button(
+                            onClick = {
+                                permissionLauncher.launch(
+                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PitchEmerald,
+                                contentColor = ObsidianBlack,
+                            ),
+                            modifier = Modifier.testTag("grant_camera_button"),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_grant_camera),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Layer 3: Ultra-minimalist tap-to-reveal HUD
-        MinimalistHudLayer(
-            state = state,
-            onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
-            onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
-            onSelectZoom = { viewModel.setZoomRatio(it) },
-            onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
-            onToggleClock = { viewModel.toggleMatchClock() },
-            onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
-            onDismissError = { viewModel.dismissStreamError() },
-            onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
-            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-        )
+            // Layer 3: Ultra-minimalist tap-to-reveal HUD
+            MinimalistHudLayer(
+                state = state,
+                onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
+                onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
+                onSelectZoom = { viewModel.setZoomRatio(it) },
+                onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
+                onToggleClock = { viewModel.toggleMatchClock() },
+                onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
+                onDismissError = { viewModel.dismissStreamError() },
+                onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
 
         // Layer 4: AMOLED Eco Screen Black-Out (1-tap anywhere to exit)
         if (state.ecoScreenActive) {
@@ -289,7 +292,6 @@ fun StudioScreen(
             onApplyRecommendedProfile = { viewModel.applyRecommendedVideoProfile() },
             onSelectVideoProfile = { viewModel.selectVideoProfile(it) },
             onToggleSaveRecording = { enabled -> viewModel.toggleSaveRecordingToDevice(enabled) },
-            onToggleLocalRecording = { requireCameraAndAudio { viewModel.toggleLocalRecording() } },
             onToggleAutoHideHud = { auto -> viewModel.updateStreamSettings { it.copy(autoHideHud = auto) } },
             onStartBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
         )

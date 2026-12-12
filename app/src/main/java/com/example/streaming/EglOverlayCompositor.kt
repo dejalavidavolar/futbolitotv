@@ -17,9 +17,14 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Hardware-accelerated OpenGL ES 2.0 compositor that blends either the live CameraX OES texture
- * or the instant-replay MediaPlayer OES texture with the dirty-cached ARGB scoreboard/replay overlay
- * directly into the MediaCodec H.264 input Surface.
+ * High-efficiency hardware-accelerated OpenGL ES 2.0 compositor that blends either the live
+ * CameraX OES texture or the instant-replay MediaPlayer OES texture with the dirty-cached ARGB
+ * scoreboard/replay overlay directly into the MediaCodec H.264 input Surface.
+ *
+ * Battery & GPU optimizations:
+ * - Static GL program, viewport, vertex attributes & sampler bindings configured once in init()
+ * - No redundant glClear() on tile-based mobile GPUs (fullscreen opaque quad covers 100% of pixels)
+ * - In-place GLUtils.texSubImage2D() updates after initial allocation (zero GPU texture reallocation)
  */
 class EglOverlayCompositor(
     private val encoderSurface: Surface,
@@ -42,6 +47,7 @@ class EglOverlayCompositor(
 
     private val stMatrix = FloatArray(16)
     private var lastOverlayVersion = -1L
+    private var overlayTextureAllocated = false
 
     var cameraSurfaceTexture: SurfaceTexture? = null
         private set
@@ -109,11 +115,28 @@ class EglOverlayCompositor(
         configureOesTexture(cameraTexId)
         configureOesTexture(replayTexId)
 
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+        // Configure constant GL state once instead of every frame
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glViewport(0, 0, width, height)
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1i(camSamplerHandle, 0)
+        GLES20.glUniform1i(ovlSamplerHandle, 1)
+
+        vertexBuffer.position(0)
+        GLES20.glEnableVertexAttribArray(posHandle)
+        GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+
+        vertexBuffer.position(2)
+        GLES20.glEnableVertexAttribArray(texHandle)
+        GLES20.glVertexAttribPointer(texHandle, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
 
         cameraSurfaceTexture = SurfaceTexture(cameraTexId).apply {
             setDefaultBufferSize(width, height)
@@ -155,33 +178,20 @@ class EglOverlayCompositor(
         st.getTransformMatrix(stMatrix)
 
         if (overlayVersion != lastOverlayVersion && !overlayBitmap.isRecycled) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, overlayBitmap, 0)
+            if (!overlayTextureAllocated) {
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, overlayBitmap, 0)
+                overlayTextureAllocated = true
+            } else {
+                GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, overlayBitmap)
+            }
             lastOverlayVersion = overlayVersion
         }
 
-        GLES20.glViewport(0, 0, width, height)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-
-        GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(stMatrixHandle, 1, false, stMatrix, 0)
-
-        vertexBuffer.position(0)
-        GLES20.glEnableVertexAttribArray(posHandle)
-        GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
-
-        vertexBuffer.position(2)
-        GLES20.glEnableVertexAttribArray(texHandle)
-        GLES20.glVertexAttribPointer(texHandle, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
-
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
-        GLES20.glUniform1i(camSamplerHandle, 0)
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
-        GLES20.glUniform1i(ovlSamplerHandle, 1)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -198,6 +208,7 @@ class EglOverlayCompositor(
         cameraSurfaceTexture = null
         replayInputSurface = null
         replaySurfaceTexture = null
+        overlayTextureAllocated = false
 
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)

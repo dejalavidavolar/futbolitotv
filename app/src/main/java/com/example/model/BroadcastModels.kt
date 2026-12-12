@@ -135,7 +135,7 @@ data class StreamSettings(
     val rtmpUrl: String = DEFAULT_YOUTUBE_RTMP_URL,
     val streamKey: String = "",
     val videoProfile: VideoProfile = VideoProfile.HD_720_30,
-    val saveRecordingToDevice: Boolean = false,
+    val saveRecordingToDevice: Boolean = true,
     val autoHideHud: Boolean = true,
 ) {
     val hasManualKey: Boolean
@@ -158,10 +158,6 @@ sealed interface StreamConnectionState {
     data object Connecting : StreamConnectionState
     data class Live(
         val startedAtMs: Long,
-        val bitrateKbps: Int = 0,
-        val fps: Int = 0,
-        val droppedFrames: Int = 0,
-        val isLocalOnly: Boolean = false,
         val isSavingToDevice: Boolean = false,
     ) : StreamConnectionState
 

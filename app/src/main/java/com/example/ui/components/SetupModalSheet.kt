@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
@@ -151,7 +150,6 @@ fun SetupModalSheet(
     onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleSaveRecording: (Boolean) -> Unit,
-    onToggleLocalRecording: () -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
@@ -309,10 +307,6 @@ fun SetupModalSheet(
                         onApplyRecommendedProfile = onApplyRecommendedProfile,
                         onSelectVideoProfile = onSelectVideoProfile,
                         onToggleSaveRecording = onToggleSaveRecording,
-                        onToggleLocalRecording = {
-                            onDismiss()
-                            onToggleLocalRecording()
-                        },
                         onToggleAutoHideHud = onToggleAutoHideHud,
                         onStartBroadcast = {
                             onDismiss()
@@ -978,19 +972,13 @@ private fun YoutubeSetupTab(
     onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleSaveRecording: (Boolean) -> Unit,
-    onToggleLocalRecording: () -> Unit,
     onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
 
-    val liveState = state.connectionState as? StreamConnectionState.Live
-    val isLiveRtmp = liveState != null && !liveState.isLocalOnly
-    val isLocalRecording = liveState != null && liveState.isLocalOnly
-    val isBusy = state.connectionState is StreamConnectionState.Live ||
-        state.connectionState is StreamConnectionState.Connecting ||
-        state.connectionState is StreamConnectionState.Reconnecting
+    val isLiveRtmp = state.connectionState is StreamConnectionState.Live
 
     // 1. Direct RTMP Streaming Card
     SectionTitle(stringResource(R.string.section_rtmp_stream))
@@ -1068,7 +1056,7 @@ private fun YoutubeSetupTab(
 
             Button(
                 onClick = onStartBroadcast,
-                enabled = isLiveRtmp || (!isLocalRecording && state.streamSettings.hasManualKey),
+                enabled = isLiveRtmp || state.streamSettings.hasManualKey,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isLiveRtmp) LiveCrimson else PitchEmerald,
                     contentColor = if (isLiveRtmp) Color.White else ObsidianBlack,
@@ -1252,20 +1240,17 @@ private fun YoutubeSetupTab(
         }
     }
 
-    // 4. Local Device Video Saving (Simultaneous MP4 Copy + Standalone Offline Recording)
+    // 4. Automatic Local Device Backup During Live Stream
     HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_local_recording))
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
-        border = BorderStroke(
-            1.dp,
-            if (isLocalRecording) LiveCrimson.copy(alpha = 0.65f) else SlateOutline.copy(alpha = 0.7f),
-        ),
+        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
             ToggleRow(
                 title = stringResource(R.string.label_save_recording),
                 checked = state.streamSettings.saveRecordingToDevice,
@@ -1276,32 +1261,6 @@ private fun YoutubeSetupTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = SoftSilver,
             )
-            OutlinedButton(
-                onClick = onToggleLocalRecording,
-                enabled = isLocalRecording || !isBusy,
-                border = BorderStroke(
-                    1.dp,
-                    if (isLocalRecording) LiveCrimson else PitchEmerald.copy(alpha = 0.7f),
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = if (isLocalRecording) LiveCrimson else PitchEmerald,
-                ),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("toggle_local_recording_button"),
-            ) {
-                Icon(
-                    imageVector = if (isLocalRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
-                    contentDescription = null,
-                    tint = if (isLocalRecording) LiveCrimson else LiveCrimson,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(
-                        if (isLocalRecording) R.string.action_stop_recording else R.string.action_record_local,
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
         }
     }
 

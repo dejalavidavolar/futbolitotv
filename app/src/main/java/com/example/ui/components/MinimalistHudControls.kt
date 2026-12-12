@@ -567,10 +567,10 @@ private fun LiveElapsedText(liveState: StreamConnectionState.Live) {
     }
     val mins = elapsedSec / 60
     val secs = elapsedSec % 60
-    val prefix = when {
-        liveState.isLocalOnly -> stringResource(R.string.status_recording)
-        liveState.isSavingToDevice -> "${stringResource(R.string.status_live)} · REC"
-        else -> stringResource(R.string.status_live)
+    val prefix = if (liveState.isSavingToDevice) {
+        "${stringResource(R.string.status_live)} · REC"
+    } else {
+        stringResource(R.string.status_live)
     }
     Text(
         text = "$prefix %02d:%02d".format(mins, secs),

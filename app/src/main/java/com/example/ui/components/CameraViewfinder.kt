@@ -154,12 +154,14 @@ fun CameraViewfinder(
                             )
                             .build()
 
-                        val displayBuilder = Preview.Builder().also { builder ->
-                            runCatching {
-                                Camera2Interop.Extender(builder)
-                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                        val displayBuilder = Preview.Builder()
+                            .setResolutionSelector(profileResolutionSelector)
+                            .also { builder ->
+                                runCatching {
+                                    Camera2Interop.Extender(builder)
+                                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                                }
                             }
-                        }
                         val displayPreview = displayBuilder.build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }

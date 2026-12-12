@@ -40,13 +40,19 @@ class OverlayBitmapRenderer(
         BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_starball)
     }.getOrNull()
 
-    private val introBgBitmap: Bitmap? = runCatching {
-        BitmapFactory.decodeResource(context.resources, R.drawable.img_ucl_match_intro_bg)
-    }.getOrNull()
+    private val introBgLazy = lazy {
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.img_ucl_match_intro_bg)
+        }.getOrNull()
+    }
+    private val introBgBitmap: Bitmap? get() = introBgLazy.value
 
-    private val uclFullLogoBitmap: Bitmap? = runCatching {
-        BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_full_logo)
-    }.getOrNull()
+    private val uclFullLogoLazy = lazy {
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_ucl_full_logo)
+        }.getOrNull()
+    }
+    private val uclFullLogoBitmap: Bitmap? get() = uclFullLogoLazy.value
 
     private val bitmapCache = mutableMapOf<String, Bitmap?>()
 
@@ -548,8 +554,12 @@ class OverlayBitmapRenderer(
             bitmap.recycle()
         }
         starballBitmap?.takeIf { !it.isRecycled }?.recycle()
-        introBgBitmap?.takeIf { !it.isRecycled }?.recycle()
-        uclFullLogoBitmap?.takeIf { !it.isRecycled }?.recycle()
+        if (introBgLazy.isInitialized()) {
+            introBgLazy.value?.takeIf { !it.isRecycled }?.recycle()
+        }
+        if (uclFullLogoLazy.isInitialized()) {
+            uclFullLogoLazy.value?.takeIf { !it.isRecycled }?.recycle()
+        }
         bitmapCache.values.forEach { bmp ->
             bmp?.takeIf { !it.isRecycled }?.recycle()
         }

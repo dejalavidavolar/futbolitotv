@@ -111,7 +111,7 @@ class StudioPreferencesRepository(private val context: Context) {
                 rtmpUrl = prefs[Keys.RTMP_URL] ?: StreamSettings.DEFAULT_YOUTUBE_RTMP_URL,
                 streamKey = prefs[Keys.STREAM_KEY] ?: "",
                 videoProfile = profile,
-                saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: false,
+                saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: true,
                 autoHideHud = prefs[Keys.AUTO_HIDE_HUD] ?: true,
             ),
         )

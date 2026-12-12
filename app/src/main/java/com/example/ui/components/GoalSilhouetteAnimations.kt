@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -15,7 +16,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -32,9 +32,8 @@ private val BroadcastElectricBlue = Color(0xFF1D6BFF)
 private val BroadcastMagentaAccent = Color(0xFFD63BFF)
 
 /**
- * Clean, minimal pure-white striker volley & net-impact stage powered by high-res
- * transparent artwork (`ic_goal_striker_shot.png`) with smooth left-to-right shot reveal
- * and subtle punch zoom — zero misaligned floating glows.
+ * Clean, minimal pure-white soccer ball blasting into the goal net (`ic_goal_ball_net.png`,
+ * no player) with smooth left-to-right kinetic reveal and subtle net-impact punch zoom.
  */
 @Composable
 fun GoalStrikerActionStage(
@@ -43,17 +42,17 @@ fun GoalStrikerActionStage(
 ) {
     val p = progress.coerceIn(0f, 1f)
 
-    // Smooth entry and clean exit fade
+    // Smooth broadcast fade-in and crisp fade-out
     val alpha = when {
         p < 0.14f -> (p / 0.14f)
         p > 0.88f -> ((1f - p) / 0.12f)
         else -> 1f
     }.coerceIn(0f, 1f)
 
-    // Progressive left-to-right kinetic reveal from striker to ball entering the net
-    val revealFraction = (0.42f + ((p / 0.58f).coerceIn(0f, 1f)) * 0.58f).coerceIn(0.42f, 1f)
-    val zoom = 0.96f + p * 0.06f
-    val slideX = (1f - (p / 0.35f).coerceIn(0f, 1f)) * -8f
+    // Smooth left-to-right kinetic reveal as the ball streaks straight into the net
+    val revealFraction = (0.28f + ((p / 0.56f).coerceIn(0f, 1f)) * 0.72f).coerceIn(0.28f, 1f)
+    val zoom = 0.96f + p * 0.08f
+    val slideX = (1f - (p / 0.36f).coerceIn(0f, 1f)) * -10f
 
     Box(
         contentAlignment = Alignment.Center,
@@ -62,7 +61,7 @@ fun GoalStrikerActionStage(
             .padding(vertical = 1.dp, horizontal = 2.dp),
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_goal_striker_shot),
+            painter = painterResource(id = R.drawable.ic_goal_ball_net),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
@@ -89,8 +88,8 @@ fun GoalStrikerActionStage(
 
 /**
  * Authentic high-fidelity broadcast stencil celebration of Humberto "Chupete" Suazo
- * (`ic_goal_chupete.png` derived directly from the Sueños de Niñez emblem) with sleek
- * Champions League rim radiance, diagonal light-sheen sweep, and subtle twinkling accent stars.
+ * (`ic_goal_chupete.png` tightly framed from shoulders/elbows up so his iconic face and
+ * ears-pulling celebration appear larger and crisper inside the scoreboard bar).
  */
 @Composable
 fun ChupeteCelebrationStage(
@@ -106,21 +105,21 @@ fun ChupeteCelebrationStage(
         else -> 1f
     }.coerceIn(0f, 1f)
 
-    // Punchy scale-in (0.86 -> 1.03 -> smooth heroic slow push to 1.08)
+    // Larger, heroic framing (0.94 -> 1.07 -> slow zoom to 1.12) anchored cleanly at bottom
     val scale = when {
-        p < 0.22f -> 0.86f + (p / 0.22f) * 0.17f
-        else -> 1.03f + ((p - 0.22f) / 0.78f) * 0.06f
+        p < 0.22f -> 0.94f + (p / 0.22f) * 0.13f
+        else -> 1.07f + ((p - 0.22f) / 0.78f) * 0.05f
     }
 
-    // Diagonal light sheen sweep across the silhouette between p = 0.22..0.72
+    // Diagonal light sheen sweep across the silhouette between p = 0.20..0.72
     val sheenT = ((p - 0.20f) / 0.52f).coerceIn(0f, 1f)
     val sheenActive = p in 0.20f..0.72f
 
     Box(
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.BottomCenter,
         modifier = modifier
             .fillMaxSize()
-            .padding(vertical = 1.dp, horizontal = 2.dp),
+            .clipToBounds(),
     ) {
         // Soft Champions League electric cyan-blue radiance & crisp accent stars behind Chupete
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -129,7 +128,6 @@ fun ChupeteCelebrationStage(
             val cx = w * 0.50f
             val cy = h * 0.52f
 
-            // Subtle ambient broadcast halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -138,46 +136,48 @@ fun ChupeteCelebrationStage(
                         Color.Transparent,
                     ),
                     center = Offset(cx, cy),
-                    radius = h * 0.95f,
+                    radius = h * 0.98f,
                 ),
-                radius = h * 0.95f,
+                radius = h * 0.98f,
                 center = Offset(cx, cy),
             )
 
-            // Subtle twin crisp white stars flanking the celebration (matching the emblem)
+            // Twin crisp white stars flanking the celebration
             val starTwinkle = (0.72f + 0.28f * sin(p * PI * 3.0).toFloat()) * alpha
-            val starRadius = (h * 0.11f).coerceAtLeast(2.5f)
-            val miniStarRadius = (h * 0.065f).coerceAtLeast(1.8f)
+            val starRadius = (h * 0.105f).coerceAtLeast(2.4f)
+            val miniStarRadius = (h * 0.06f).coerceAtLeast(1.7f)
 
             drawCrispBroadcastStar(
-                center = Offset(w * 0.12f, h * 0.62f),
+                center = Offset(w * 0.08f, h * 0.60f),
                 outerRadius = starRadius,
                 color = Color.White.copy(alpha = starTwinkle * 0.90f),
             )
             drawCrispBroadcastStar(
-                center = Offset(w * 0.19f, h * 0.24f),
+                center = Offset(w * 0.14f, h * 0.22f),
                 outerRadius = miniStarRadius,
                 color = BroadcastCyanGlow.copy(alpha = starTwinkle * 0.85f),
             )
             drawCrispBroadcastStar(
-                center = Offset(w * 0.88f, h * 0.62f),
+                center = Offset(w * 0.92f, h * 0.60f),
                 outerRadius = starRadius,
                 color = Color.White.copy(alpha = starTwinkle * 0.90f),
             )
             drawCrispBroadcastStar(
-                center = Offset(w * 0.81f, h * 0.24f),
+                center = Offset(w * 0.86f, h * 0.22f),
                 outerRadius = miniStarRadius,
                 color = BroadcastCyanGlow.copy(alpha = starTwinkle * 0.85f),
             )
         }
 
-        // Authentic high-resolution Chupete Suazo celebration artwork
+        // Larger close-up Chupete Suazo celebration artwork (lower torso trimmed for maximum presence)
         Image(
             painter = painterResource(id = R.drawable.ic_goal_chupete),
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomCenter,
             modifier = Modifier
                 .fillMaxSize()
+                .padding(top = 1.dp)
                 .graphicsLayer {
                     this.alpha = alpha
                     scaleX = scale
@@ -190,7 +190,7 @@ fun ChupeteCelebrationStage(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val bandW = size.width * 0.34f
                 val startX = -bandW + (size.width + bandW * 2f) * sheenT
-                val sheenAlpha = sin(sheenT * PI).toFloat() * 0.38f
+                val sheenAlpha = sin(sheenT * PI).toFloat() * 0.36f
                 drawRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(

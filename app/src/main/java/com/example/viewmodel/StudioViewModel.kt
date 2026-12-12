@@ -57,6 +57,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var replayTransitionClearJob: Job? = null
     private var speedTestJob: Job? = null
     private var savedNoticeDismissJob: Job? = null
+    private var overlaySaveDebounceJob: Job? = null
+    private var matchSaveDebounceJob: Job? = null
+    private var streamSaveDebounceJob: Job? = null
     private var activeReplayTempFile: File? = null
 
     private var bannerIdCounter = 0L
@@ -286,26 +289,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 broadcastEngine.setMicMuted(false)
                 broadcastEngine.startBroadcast(
                     settings = state.streamSettings,
-                    match = state.match,
-                    overlay = state.overlay,
-                )
-            }
-        }
-    }
-
-    fun toggleLocalRecording() {
-        val state = _uiState.value
-        when (state.connectionState) {
-            is StreamConnectionState.Live,
-            is StreamConnectionState.Connecting,
-            is StreamConnectionState.Reconnecting -> {
-                stopActivePipeline()
-            }
-            is StreamConnectionState.Idle,
-            is StreamConnectionState.Error -> {
-                broadcastEngine.setMicMuted(false)
-                broadcastEngine.startLocalRecording(
-                    profile = state.streamSettings.videoProfile,
                     match = state.match,
                     overlay = state.overlay,
                 )
@@ -608,9 +591,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(match = state.match.copy(stadiumName = stadiumName))
         }
-        viewModelScope.launch {
-            repository.saveMatchConfig(_uiState.value.match)
-        }
+        scheduleSaveMatchConfig()
         pushOverlayToEncoder()
     }
 
@@ -634,12 +615,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val newMatch = if (isHome) state.match.copy(home = updated) else state.match.copy(away = updated)
             state.copy(match = newMatch)
         }
-        viewModelScope.launch {
-            if (clearLogo) {
+        if (clearLogo) {
+            viewModelScope.launch {
                 LocalMediaStorage.deleteSlotImages(appContext, if (isHome) "home_logo" else "away_logo")
             }
-            repository.saveMatchConfig(_uiState.value.match)
         }
+        scheduleSaveMatchConfig()
         pushOverlayToEncoder()
     }
 
@@ -748,7 +729,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateOverlay(transform: (OverlayConfig) -> OverlayConfig) {
         _uiState.update { state -> state.copy(overlay = transform(state.overlay)) }
-        viewModelScope.launch { repository.saveOverlayConfig(_uiState.value.overlay) }
+        scheduleSaveOverlayConfig()
         pushOverlayToEncoder()
     }
 
@@ -762,7 +743,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {
         _uiState.update { state -> state.copy(streamSettings = transform(state.streamSettings)) }
-        viewModelScope.launch { repository.saveStreamSettings(_uiState.value.streamSettings) }
+        scheduleSaveStreamSettings()
+    }
+
+    private fun scheduleSaveOverlayConfig() {
+        overlaySaveDebounceJob?.cancel()
+        overlaySaveDebounceJob = viewModelScope.launch {
+            delay(280L)
+            repository.saveOverlayConfig(_uiState.value.overlay)
+        }
+    }
+
+    private fun scheduleSaveMatchConfig() {
+        matchSaveDebounceJob?.cancel()
+        matchSaveDebounceJob = viewModelScope.launch {
+            delay(280L)
+            repository.saveMatchConfig(_uiState.value.match)
+        }
+    }
+
+    private fun scheduleSaveStreamSettings() {
+        streamSaveDebounceJob?.cancel()
+        streamSaveDebounceJob = viewModelScope.launch {
+            delay(280L)
+            repository.saveStreamSettings(_uiState.value.streamSettings)
+        }
     }
 
     fun selectVideoProfile(profile: VideoProfile) = updateStreamSettings { it.copy(videoProfile = profile) }

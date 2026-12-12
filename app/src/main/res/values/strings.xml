@@ -4,13 +4,10 @@
     <!-- Broadcast status -->
     <string name="status_connecting">CONECTANDO…</string>
     <string name="status_live">EN VIVO</string>
-    <string name="status_recording">GRABANDO</string>
 
     <!-- Main actions -->
     <string name="action_go_live">Transmitir</string>
     <string name="action_stop_live">Detener</string>
-    <string name="action_record_local">Grabar video</string>
-    <string name="action_stop_recording">Detener grabación</string>
     <string name="action_settings">Ajustes</string>
     <string name="action_eco_screen">Pantalla Eco</string>
     <string name="action_play_clock">Iniciar reloj</string>
@@ -101,14 +98,14 @@
     <string name="profile_1080_30_desc">4.5 Mbps · Full HD</string>
     <string name="profile_1080_60_title">1080p · 60fps</string>
     <string name="profile_1080_60_desc">6.5 Mbps · Máxima fluidez</string>
-    <string name="section_local_recording">Guardar video en el dispositivo</string>
+    <string name="section_local_recording">Respaldo local</string>
     <string name="label_save_recording">Guardar copia del video al transmitir</string>
-    <string name="subtitle_save_recording">Guarda el partido en MP4 con marcador y repeticiones en Películas/Sueños TV.</string>
+    <string name="subtitle_save_recording">Guarda automáticamente un respaldo en MP4 con marcador y repeticiones en Películas/Sueños TV cada vez que transmitas.</string>
     <string name="section_behavior">Interfaz en directo</string>
     <string name="label_auto_hide_hud">Ocultar controles automáticamente al transmitir</string>
 
     <!-- Errors & permissions -->
     <string name="camera_permission_title">Cámara lista para el partido</string>
-    <string name="camera_permission_desc">Activa la cámara y el micrófono para ver la cancha en vivo, grabar partidos y transmitir por RTMP.</string>
+    <string name="camera_permission_desc">Activa la cámara y el micrófono para ver la cancha en vivo y transmitir por RTMP.</string>
     <string name="error_no_network">Sin conexión a internet. Verifica tus datos móviles o Wi-Fi.</string>
 </resources>
