@@ -96,11 +96,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             broadcastEngine.connectionState.collect { connState ->
                 _uiState.update { it.copy(connectionState = connState) }
-                if (connState is StreamConnectionState.Live && _uiState.value.streamSettings.autoHideHud) {
-                    scheduleHudAutoHide()
-                } else if (connState is StreamConnectionState.Error) {
-                    hudAutoHideJob?.cancel()
-                    _uiState.update { it.copy(hudVisible = true, ecoScreenActive = false) }
+                when (connState) {
+                    is StreamConnectionState.Live -> {
+                        if (_uiState.value.setupSheetTab == null) {
+                            scheduleHudAutoHide()
+                        }
+                    }
+                    is StreamConnectionState.Reconnecting -> {
+                        hudAutoHideJob?.cancel()
+                    }
+                    is StreamConnectionState.Error -> {
+                        hudAutoHideJob?.cancel()
+                        _uiState.update { it.copy(hudVisible = true, ecoScreenActive = false) }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -156,7 +165,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun scheduleHudAutoHideIfLive() {
         val state = _uiState.value
         if (state.connectionState is StreamConnectionState.Live &&
-            state.streamSettings.autoHideHud &&
             state.setupSheetTab == null
         ) {
             scheduleHudAutoHide()
@@ -171,7 +179,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             delay(4_500L)
             val s = _uiState.value
             if (s.connectionState is StreamConnectionState.Live &&
-                s.streamSettings.autoHideHud &&
                 s.setupSheetTab == null
             ) {
                 _uiState.update { it.copy(hudVisible = false) }
@@ -719,8 +726,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
-    fun updateScoreboardScale(scale: Float) = updateOverlay {
-        it.copy(scoreboardScale = scale.coerceIn(0.50f, 1.50f))
+    fun applySyncedYoutubeCredentials(rtmpUrl: String?, streamKey: String) {
+        val cleanKey = streamKey.trim()
+        if (cleanKey.isBlank()) return
+        val cleanUrl = rtmpUrl?.trim()?.takeIf { it.isNotBlank() }
+        _uiState.update { state ->
+            state.copy(
+                streamSettings = state.streamSettings.copy(
+                    rtmpUrl = cleanUrl ?: state.streamSettings.rtmpUrl,
+                    streamKey = cleanKey,
+                ),
+            )
+        }
+        streamSaveDebounceJob?.cancel()
+        viewModelScope.launch {
+            repository.saveStreamSettings(_uiState.value.streamSettings)
+        }
     }
 
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {

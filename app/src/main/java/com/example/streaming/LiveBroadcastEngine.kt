@@ -32,24 +32,31 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Hardware-accelerated broadcast & local MP4 recording engine for YouTube RTMP/RTMPS.
  * Supports:
- * - Live YouTube RTMP streaming (with optional simultaneous zero-overhead MP4 saving to device)
- * - Standalone offline MP4 match recording to Movies/Sueños TV (with full overlays & replays!)
- * - Exact 10-15s H.264 instant goal replay buffer with periodic 1s IDR sync frames
+ * - Live YouTube RTMP streaming with decoupled non-blocking network queue & seamless 6-attempt auto-reconnect
+ * - Simultaneous zero-overhead local MP4 backup to Movies/Sueños TV that never drops during brief network hiccups
+ * - Exact 10-15s H.264 instant goal replay buffer with natural keyframe tracking
  */
 class LiveBroadcastEngine(
     private val appContext: Context,
 ) {
+    private sealed interface RtmpPacket {
+        class Video(val data: ByteArray, val timestampMs: Int, val isKeyFrame: Boolean) : RtmpPacket
+        class Audio(val data: ByteArray, val timestampMs: Int) : RtmpPacket
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rtmpPublisher = RtmpPublisher()
     private val h264ReplayBuffer = H264ReplayRingBuffer()
     private val deviceRecorder = LocalDeviceVideoRecorder(appContext)
+    private val rtmpQueue = LinkedBlockingQueue<RtmpPacket>(120)
     private val syncFrameBundle = Bundle().apply {
         putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
     }
@@ -64,7 +71,15 @@ class LiveBroadcastEngine(
     private val isDeviceRecordingEnabled = AtomicBoolean(false)
     private val isMicMuted = AtomicBoolean(false)
     private val isReplayInjecting = AtomicBoolean(false)
+    private val isReconnecting = AtomicBoolean(false)
+    private val awaitingKeyframeAfterReconnect = AtomicBoolean(false)
     private val overlayVersion = AtomicLong(0L)
+
+    @Volatile private var activeSettings: StreamSettings? = null
+    @Volatile private var activeProfile: VideoProfile? = null
+    @Volatile private var cachedSps: ByteArray? = null
+    @Volatile private var cachedPps: ByteArray? = null
+    @Volatile private var cachedAsc: ByteArray? = null
 
     private var currentMatch = MatchState()
     private var currentOverlay = OverlayConfig()
@@ -186,6 +201,14 @@ class LiveBroadcastEngine(
 
         _connectionState.value = StreamConnectionState.Connecting
         val profile = settings.videoProfile
+        activeSettings = settings
+        activeProfile = profile
+        cachedSps = null
+        cachedPps = null
+        cachedAsc = null
+        rtmpQueue.clear()
+        isReconnecting.set(false)
+        awaitingKeyframeAfterReconnect.set(false)
 
         val job = scope.launch {
             try {
@@ -209,6 +232,7 @@ class LiveBroadcastEngine(
                     isSavingToDevice = recordLocal,
                 )
 
+                launchRtmpSenderLoop()
                 launchVideoDrainLoop()
                 launchAudioPipeline(profile)
             } catch (e: Exception) {
@@ -321,6 +345,129 @@ class LiveBroadcastEngine(
         }
     }
 
+    private fun enqueueRtmpPacket(packet: RtmpPacket) {
+        if (!isPipelineActive.get() || isReconnecting.get()) return
+        if (packet is RtmpPacket.Video) {
+            if (awaitingKeyframeAfterReconnect.get()) {
+                if (!packet.isKeyFrame) return
+                awaitingKeyframeAfterReconnect.set(false)
+            }
+            // Under cellular upload congestion, shed queued video frames cleanly and request a fresh IDR keyframe
+            if (rtmpQueue.size >= 75) {
+                var droppedVideo = false
+                val iter = rtmpQueue.iterator()
+                while (iter.hasNext()) {
+                    val queued = iter.next()
+                    if (queued is RtmpPacket.Video) {
+                        iter.remove()
+                        droppedVideo = true
+                    }
+                }
+                if (droppedVideo && !packet.isKeyFrame) {
+                    awaitingKeyframeAfterReconnect.set(true)
+                    runCatching { videoEncoder?.setParameters(syncFrameBundle) }
+                    return
+                }
+            }
+        }
+        if (!rtmpQueue.offer(packet)) {
+            rtmpQueue.poll()
+            rtmpQueue.offer(packet)
+        }
+    }
+
+    private fun launchRtmpSenderLoop() {
+        val job = scope.launch {
+            while (isActive && isPipelineActive.get()) {
+                val packet = try {
+                    rtmpQueue.poll(120L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                } ?: continue
+
+                if (isReconnecting.get()) continue
+
+                try {
+                    when (packet) {
+                        is RtmpPacket.Video -> rtmpPublisher.sendVideoFrame(packet.data, packet.timestampMs, packet.isKeyFrame)
+                        is RtmpPacket.Audio -> rtmpPublisher.sendAudioFrame(packet.data, packet.timestampMs)
+                    }
+                    if (rtmpQueue.isEmpty()) {
+                        rtmpPublisher.flush()
+                    }
+                } catch (_: Exception) {
+                    if (!isPipelineActive.get()) break
+                    val recovered = attemptSeamlessReconnect()
+                    if (!recovered && isPipelineActive.get()) {
+                        stopInternal(
+                            StreamConnectionState.Error(
+                                "Conexión perdida tras varios intentos de reconexión. Tu respaldo local se guardó.",
+                            ),
+                        )
+                        break
+                    }
+                }
+            }
+        }
+        streamJobs.add(job)
+    }
+
+    private suspend fun attemptSeamlessReconnect(): Boolean {
+        val settings = activeSettings ?: return false
+        val profile = activeProfile ?: return false
+
+        isReconnecting.set(true)
+        rtmpQueue.clear()
+        rtmpPublisher.disconnect()
+
+        val backoffsMs = longArrayOf(1_500L, 3_000L, 5_000L, 7_000L, 10_000L, 12_000L)
+        for (idx in backoffsMs.indices) {
+            if (!isPipelineActive.get()) {
+                isReconnecting.set(false)
+                return false
+            }
+            val attempt = idx + 1
+            _connectionState.value = StreamConnectionState.Reconnecting(attempt)
+            delay(backoffsMs[idx])
+
+            if (!isPipelineActive.get()) {
+                isReconnecting.set(false)
+                return false
+            }
+            try {
+                rtmpPublisher.connect(
+                    fullUrl = settings.fullEndpoint(),
+                    width = profile.width,
+                    height = profile.height,
+                    fps = profile.fps,
+                    videoBitrateBps = profile.videoBitrateBps,
+                    audioBitrateBps = profile.audioBitrateBps,
+                )
+                val sps = cachedSps
+                val pps = cachedPps
+                if (sps != null && pps != null) {
+                    rtmpPublisher.sendAvcSequenceHeader(sps, pps)
+                }
+                val asc = cachedAsc
+                if (asc != null) {
+                    rtmpPublisher.sendAacSequenceHeader(asc)
+                }
+                awaitingKeyframeAfterReconnect.set(true)
+                runCatching { videoEncoder?.setParameters(syncFrameBundle) }
+                isReconnecting.set(false)
+                _connectionState.value = StreamConnectionState.Live(
+                    startedAtMs = streamStartMs,
+                    isSavingToDevice = isDeviceRecordingEnabled.get(),
+                )
+                return true
+            } catch (_: Exception) {
+                rtmpPublisher.disconnect()
+            }
+        }
+        isReconnecting.set(false)
+        return false
+    }
+
     private fun launchVideoDrainLoop() {
         val job = scope.launch {
             val codec = videoEncoder ?: return@launch
@@ -328,12 +475,13 @@ class LiveBroadcastEngine(
             var configSent = false
             var basePtsUs = -1L
             val startWallNano = System.nanoTime()
-            var lastSyncRequestMs = System.currentTimeMillis()
+            var lastKeyFrameMs = System.currentTimeMillis()
 
             while (isActive && isPipelineActive.get()) {
+                // Only request a manual IDR keyframe if >= 2.0s elapsed without a natural encoder keyframe
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastSyncRequestMs >= 1_500L) {
-                    lastSyncRequestMs = nowMs
+                if (nowMs - lastKeyFrameMs >= 2_000L) {
+                    lastKeyFrameMs = nowMs
                     runCatching { codec.setParameters(syncFrameBundle) }
                 }
 
@@ -354,6 +502,8 @@ class LiveBroadcastEngine(
                         if (spsBuf != null && ppsBuf != null) {
                             val sps = ByteArray(spsBuf.remaining()).also { spsBuf.get(it) }
                             val pps = ByteArray(ppsBuf.remaining()).also { ppsBuf.get(it) }
+                            cachedSps = sps
+                            cachedPps = pps
                             runCatching { rtmpPublisher.sendAvcSequenceHeader(sps, pps) }
                         }
                         configSent = true
@@ -373,23 +523,22 @@ class LiveBroadcastEngine(
                                 val wallPtsUs = (System.nanoTime() - startWallNano) / 1_000L
                                 val tsMs = (relPtsUs / 1000L).toInt().coerceAtLeast(0)
                                 val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                                if (isKey) {
+                                    lastKeyFrameMs = System.currentTimeMillis()
+                                }
 
                                 // Only retain rolling replay packets when instant goal replay is enabled
                                 if (currentOverlay.goalReplayEnabled && !isReplayInjecting.get()) {
                                     h264ReplayBuffer.append(data, wallPtsUs, bufferInfo.flags)
                                 }
 
-                                // Zero-overhead tee into local MP4 backup if enabled
+                                // Zero-overhead tee into local MP4 backup (never pauses during brief network drops!)
                                 if (isDeviceRecordingEnabled.get()) {
                                     deviceRecorder.writeVideoSample(data, wallPtsUs, bufferInfo.flags)
                                 }
 
-                                try {
-                                    rtmpPublisher.sendVideoFrame(data, tsMs, isKey)
-                                } catch (e: Exception) {
-                                    stopInternal(StreamConnectionState.Error("Conexión perdida por RTMP: ${e.message ?: "error de red"}"))
-                                    break
-                                }
+                                // Non-blocking enqueue to dedicated RTMP sender loop
+                                enqueueRtmpPacket(RtmpPacket.Video(data, tsMs, isKey))
                             }
                         }
                         codec.releaseOutputBuffer(outIndex, false)
@@ -473,6 +622,7 @@ class LiveBroadcastEngine(
 
                             val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             if (isConfig) {
+                                cachedAsc = bytes
                                 runCatching { rtmpPublisher.sendAacSequenceHeader(bytes) }
                                 ascSent = true
                             } else if (ascSent) {
@@ -482,7 +632,7 @@ class LiveBroadcastEngine(
                                 if (isDeviceRecordingEnabled.get()) {
                                     deviceRecorder.writeAudioSample(bytes, relPtsUs, bufferInfo.flags)
                                 }
-                                runCatching { rtmpPublisher.sendAudioFrame(bytes, tsMs) }
+                                enqueueRtmpPacket(RtmpPacket.Audio(bytes, tsMs))
                             }
                         }
                         aCodec.releaseOutputBuffer(outIdx, false)
@@ -498,6 +648,9 @@ class LiveBroadcastEngine(
         stopLiveStreamReplay()
         val wasRecordingLocal = isDeviceRecordingEnabled.getAndSet(false)
         isPipelineActive.set(false)
+        isReconnecting.set(false)
+        awaitingKeyframeAfterReconnect.set(false)
+        rtmpQueue.clear()
         h264ReplayBuffer.clear()
         streamJobs.forEach { it.cancel() }
         streamJobs.clear()

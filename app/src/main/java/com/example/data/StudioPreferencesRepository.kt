@@ -47,7 +47,6 @@ class StudioPreferencesRepository(private val context: Context) {
 
         val GRAPHICS_PACK = stringPreferencesKey("graphics_pack")
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
-        val SCOREBOARD_SCALE = floatPreferencesKey("scoreboard_scale")
         val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
         val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
         val GOAL_REPLAY_ENABLED = booleanPreferencesKey("goal_replay_enabled")
@@ -57,7 +56,6 @@ class StudioPreferencesRepository(private val context: Context) {
         val STREAM_KEY = stringPreferencesKey("stream_key")
         val VIDEO_PROFILE = stringPreferencesKey("video_profile")
         val SAVE_RECORDING_TO_DEVICE = booleanPreferencesKey("save_recording_to_device")
-        val AUTO_HIDE_HUD = booleanPreferencesKey("auto_hide_hud")
     }
 
     val configFlow: Flow<PersistedStudioConfig> = context.studioDataStore.data.map { prefs ->
@@ -97,7 +95,6 @@ class StudioPreferencesRepository(private val context: Context) {
             overlay = OverlayConfig(
                 graphicsPack = pack,
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
-                scoreboardScale = (prefs[Keys.SCOREBOARD_SCALE] ?: 0.70f).coerceIn(0.50f, 1.50f),
                 goalAudioEnabled = prefs[Keys.GOAL_AUDIO_ENABLED] ?: true,
                 goalAudioClips = audioClips,
                 goalReplayEnabled = prefs[Keys.GOAL_REPLAY_ENABLED] ?: true,
@@ -108,7 +105,6 @@ class StudioPreferencesRepository(private val context: Context) {
                 streamKey = prefs[Keys.STREAM_KEY] ?: "",
                 videoProfile = profile,
                 saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: true,
-                autoHideHud = prefs[Keys.AUTO_HIDE_HUD] ?: true,
             ),
         )
     }
@@ -168,7 +164,6 @@ class StudioPreferencesRepository(private val context: Context) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.GRAPHICS_PACK] = overlay.graphicsPack.name
             prefs[Keys.SHOW_SCOREBOARD] = overlay.showScoreboard
-            prefs[Keys.SCOREBOARD_SCALE] = overlay.scoreboardScale
             prefs[Keys.GOAL_AUDIO_ENABLED] = overlay.goalAudioEnabled
             prefs[Keys.GOAL_AUDIO_CLIPS_JSON] = serializeGoalAudioClips(overlay.goalAudioClips)
             prefs[Keys.GOAL_REPLAY_ENABLED] = overlay.goalReplayEnabled
@@ -182,7 +177,6 @@ class StudioPreferencesRepository(private val context: Context) {
             prefs[Keys.STREAM_KEY] = settings.streamKey
             prefs[Keys.VIDEO_PROFILE] = settings.videoProfile.name
             prefs[Keys.SAVE_RECORDING_TO_DEVICE] = settings.saveRecordingToDevice
-            prefs[Keys.AUTO_HIDE_HUD] = settings.autoHideHud
         }
     }
 }

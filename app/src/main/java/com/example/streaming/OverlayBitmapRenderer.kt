@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.LocalMediaStorage
 import com.example.model.GoalBanner
+import com.example.model.GraphicsPack
 import com.example.model.MatchIntroBanner
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
@@ -116,15 +117,20 @@ class OverlayBitmapRenderer(
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val margin = 32f * baseScale
 
-        if (overlay.showScoreboard) {
-            drawChampionsScoreboard(match, margin, baseScale * overlay.scoreboardScale.coerceIn(0.50f, 1.50f))
-        }
-        drawEspnBroadcastLogo(margin)
-        match.activeMatchIntro?.let { intro ->
-            drawChampionsMatchIntroCard(intro, match.home, match.away)
-        }
-        if (match.isReplayActive) {
-            drawReplayCornerBadge()
+        when (overlay.graphicsPack) {
+            GraphicsPack.CHAMPIONS -> {
+                if (overlay.showScoreboard) {
+                    // Fixed official Champions broadcast scale proportional to stream resolution (720p/1080p)
+                    drawChampionsScoreboard(match, margin, baseScale * 0.70f)
+                }
+                drawEspnBroadcastLogo(margin)
+                match.activeMatchIntro?.let { intro ->
+                    drawChampionsMatchIntroCard(intro, match.home, match.away)
+                }
+                if (match.isReplayActive) {
+                    drawReplayCornerBadge()
+                }
+            }
         }
     }
 

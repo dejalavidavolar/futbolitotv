@@ -144,7 +144,8 @@ fun StudioScreen(
     }
 
     val isStreamingActive = state.connectionState is StreamConnectionState.Live ||
-        state.connectionState is StreamConnectionState.Connecting
+        state.connectionState is StreamConnectionState.Connecting ||
+        state.connectionState is StreamConnectionState.Reconnecting
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1: Full-bleed CameraX hardware viewfinder (rear main camera + smooth zoom + replay buffer)
@@ -153,7 +154,7 @@ fun StudioScreen(
             zoomRatio = state.zoomRatio,
             videoProfile = state.streamSettings.videoProfile,
             isStreamingActive = isStreamingActive,
-            enablePreviewReplayBuffer = state.overlay.goalReplayEnabled,
+            enablePreviewReplayBuffer = state.overlay.goalReplayEnabled && !state.ecoScreenActive,
             encoderSurfaceProvider = viewModel.broadcastEngine.encoderSurfaceProvider,
             previewReplaySurfaceProvider = viewModel.previewReplayRecorder.surfaceProvider,
             onStartPreviewReplay = { profile -> viewModel.startPreviewReplayRecorder(profile) },
@@ -170,7 +171,7 @@ fun StudioScreen(
 
         // Layer 2 & 3: Skip on-screen overlays & HUD during Eco Screen (live stream & backup MP4 still burn overlays via hardware encoder!)
         if (!state.ecoScreenActive) {
-            // Layer 2: Broadcast TV Overlays (Scoreboard + Movable Watermark + Intro + REPETICIÓN + UCL Transition Wipe)
+            // Layer 2: Broadcast TV Overlays (Scoreboard + ESPN Watermark + Match Intro + REPETICIÓN + Replay Transition)
             BroadcastOverlayLayer(
                 match = state.match,
                 overlay = state.overlay,
@@ -275,20 +276,19 @@ fun StudioScreen(
             onResetMatch = { viewModel.resetMatch() },
             onSelectGraphicsPack = { pack -> viewModel.selectGraphicsPack(pack) },
             onToggleShowScoreboard = { show -> viewModel.updateOverlay { it.copy(showScoreboard = show) } },
-            onUpdateScoreboardScale = { scale -> viewModel.updateScoreboardScale(scale) },
             onToggleGoalReplayEnabled = { enabled -> viewModel.toggleGoalReplayEnabled(enabled) },
             onSelectGoalReplayDuration = { sec -> viewModel.updateGoalReplayDuration(sec) },
             onToggleGoalAudioEnabled = { enabled -> viewModel.toggleGoalAudioEnabled(enabled) },
             onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
             onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },
             onRemoveGoalAudioClip = { clipId -> viewModel.removeGoalAudioClip(clipId) },
+            onSyncYoutubeCredentials = { url, key -> viewModel.applySyncedYoutubeCredentials(url, key) },
             onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
             onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
             onRunConnectionTest = { viewModel.runConnectionSpeedTest() },
             onApplyRecommendedProfile = { viewModel.applyRecommendedVideoProfile() },
             onSelectVideoProfile = { viewModel.selectVideoProfile(it) },
             onToggleSaveRecording = { enabled -> viewModel.toggleSaveRecordingToDevice(enabled) },
-            onToggleAutoHideHud = { auto -> viewModel.updateStreamSettings { it.copy(autoHideHud = auto) } },
             onStartBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
         )
     }

@@ -21,16 +21,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -54,8 +57,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -69,7 +70,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -99,7 +102,6 @@ import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SoftSilver
 import com.example.ui.theme.TelemetryMonoFont
-import kotlin.math.roundToInt
 
 private enum class ImagePickTarget {
     HOME_LOGO,
@@ -108,10 +110,10 @@ private enum class ImagePickTarget {
 
 /**
  * Clean 4-tab unified Setup Sheet:
- * 1. Partido (Rival with 2 colors + Stadium + Reiniciar partido)
- * 2. Gráficos (Graphics Packs selector starting with "Champions" + Scoreboard size + Auto goal replay + Random goal audios)
- * 3. YouTube (Direct RTMP + Upload Speed Test with Recommended Mode + 4 Video Profiles + Local Video Backup)
- * 4. Mi equipo (Persistent Home team with 2 colors + Emblem)
+ * 1. Partido (Modern Rival card + Stadium + Reiniciar partido)
+ * 2. Gráficos (Estilos selector starting with "Champions" + Show scoreboard + Auto goal replay + Goal audios)
+ * 3. YouTube (Zero-config YouTube Studio WebView Sync + Direct RTMP + Upload Speed Test + 4 Video Profiles + Local Video Backup)
+ * 4. Mi equipo (Modern Home team card with emblem circle & 2 numbered color circles)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,20 +135,19 @@ fun SetupModalSheet(
     onResetMatch: () -> Unit,
     onSelectGraphicsPack: (GraphicsPack) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
-    onUpdateScoreboardScale: (Float) -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
     onAddGoalAudioClips: (List<Uri>) -> Unit,
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
+    onSyncYoutubeCredentials: (rtmpUrl: String?, streamKey: String) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
     onRunConnectionTest: () -> Unit,
     onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleSaveRecording: (Boolean) -> Unit,
-    onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -282,7 +283,6 @@ fun SetupModalSheet(
                         state = state,
                         onSelectGraphicsPack = onSelectGraphicsPack,
                         onToggleShowScoreboard = onToggleShowScoreboard,
-                        onUpdateScoreboardScale = onUpdateScoreboardScale,
                         onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
                         onSelectGoalReplayDuration = onSelectGoalReplayDuration,
                         onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
@@ -292,13 +292,13 @@ fun SetupModalSheet(
                     )
                     SetupTab.YOUTUBE_ECO -> YoutubeSetupTab(
                         state = state,
+                        onSyncYoutubeCredentials = onSyncYoutubeCredentials,
                         onUpdateRtmpUrl = onUpdateRtmpUrl,
                         onUpdateStreamKey = onUpdateStreamKey,
                         onRunConnectionTest = onRunConnectionTest,
                         onApplyRecommendedProfile = onApplyRecommendedProfile,
                         onSelectVideoProfile = onSelectVideoProfile,
                         onToggleSaveRecording = onToggleSaveRecording,
-                        onToggleAutoHideHud = onToggleAutoHideHud,
                         onStartBroadcast = {
                             onDismiss()
                             onStartBroadcast()
@@ -423,100 +423,146 @@ private fun TeamEditorCard(
     onClearLogo: () -> Unit,
 ) {
     var activeColorPickerTarget by remember { mutableStateOf<Int?>(null) }
+    val primaryColor = Color(team.colorArgb)
+    val secondaryColor = Color(team.secondaryColorArgb)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ObsidianContainer,
         border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(14.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Split 2-color miniature badge matching the vertical scoreboard stripe
-                Column(
+            // Left: Selectable circular team emblem with subtle 2-color ring and quick clear button
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(82.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(width = 8.dp, height = 18.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp)),
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianBlack)
+                        .border(
+                            width = 2.5.dp,
+                            brush = Brush.verticalGradient(listOf(primaryColor, secondaryColor)),
+                            shape = CircleShape,
+                        )
+                        .clickable { onPickLogo() }
+                        .testTag("team_emblem_circle"),
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(team.colorArgb)))
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(team.secondaryColorArgb)))
+                    if (!team.logoUri.isNullOrBlank()) {
+                        AsyncImage(
+                            model = team.logoUri,
+                            contentDescription = team.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape),
+                        )
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AddPhotoAlternate,
+                                contentDescription = stringResource(R.string.label_team_emblem_short),
+                                tint = SoftSilver,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.label_team_emblem_short),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlate,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = label, style = MaterialTheme.typography.titleSmall, color = Color.White)
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = team.name,
-                    onValueChange = onNameChange,
-                    label = { Text(stringResource(R.string.label_team_name)) },
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier.weight(1.7f),
-                )
-                OutlinedTextField(
-                    value = team.abbreviation,
-                    onValueChange = { onAbbrChange(it.take(3)) },
-                    label = { Text(stringResource(R.string.label_team_abbr)) },
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            // Modern interactive HSV Color Wheel tiles for Primary & Secondary team colors
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                ColorPickerTileButton(
-                    label = stringResource(R.string.label_color_primary),
-                    colorArgb = team.colorArgb,
-                    onClick = { activeColorPickerTarget = 1 },
-                    modifier = Modifier.weight(1f).testTag("team_primary_color_button"),
-                )
-                ColorPickerTileButton(
-                    label = stringResource(R.string.label_color_secondary),
-                    colorArgb = team.secondaryColorArgb,
-                    onClick = { activeColorPickerTarget = 2 },
-                    modifier = Modifier.weight(1f).testTag("team_secondary_color_button"),
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
                 if (!team.logoUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = team.logoUri,
-                        contentDescription = team.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(36.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = ObsidianBlack,
+                        border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.75f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { onClearLogo() }
+                            .testTag("team_emblem_clear_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.action_remove_logo),
+                                tint = LiveCrimson,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Right: Team name + abbreviation inputs and two clean numbered color circles (1 & 2)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedTextField(
+                        value = team.name,
+                        onValueChange = onNameChange,
+                        label = { Text(label) },
+                        singleLine = true,
+                        colors = studioTextFieldColors(),
+                        modifier = Modifier.weight(1.75f),
+                    )
+                    OutlinedTextField(
+                        value = team.abbreviation,
+                        onValueChange = { onAbbrChange(it.take(3)) },
+                        label = { Text(stringResource(R.string.label_team_abbr)) },
+                        singleLine = true,
+                        colors = studioTextFieldColors(),
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                OutlinedButton(
-                    onClick = onPickLogo,
-                    border = BorderStroke(1.dp, SlateOutline),
-                    modifier = Modifier.height(40.dp),
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (team.logoUri == null) "Elegir emblema" else "Cambiar emblema")
-                }
-                if (team.logoUri != null) {
-                    OutlinedButton(
-                        onClick = onClearLogo,
-                        border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.4f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Text(stringResource(R.string.action_remove_logo))
-                    }
+                    Text(
+                        text = stringResource(R.string.label_team_colors),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SoftSilver,
+                    )
+                    NumberedColorCircleButton(
+                        number = "1",
+                        color = primaryColor,
+                        contentDescription = stringResource(R.string.label_color_primary),
+                        tag = "team_primary_color_button",
+                        onClick = { activeColorPickerTarget = 1 },
+                    )
+                    NumberedColorCircleButton(
+                        number = "2",
+                        color = secondaryColor,
+                        contentDescription = stringResource(R.string.label_color_secondary),
+                        tag = "team_secondary_color_button",
+                        onClick = { activeColorPickerTarget = 2 },
+                    )
                 }
             }
         }
@@ -545,11 +591,46 @@ private fun TeamEditorCard(
 }
 
 @Composable
+private fun NumberedColorCircleButton(
+    number: String,
+    color: Color,
+    contentDescription: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val labelColor = if (color.luminance() > 0.55f) ObsidianBlack else Color.White
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = contentDescription) { onClick() }
+            .testTag(tag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+        ) {
+            Text(
+                text = number,
+                fontFamily = TelemetryMonoFont,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = labelColor,
+            )
+        }
+    }
+}
+
+@Composable
 private fun GraphicsSetupTab(
     state: StudioUiState,
     onSelectGraphicsPack: (GraphicsPack) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
-    onUpdateScoreboardScale: (Float) -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
@@ -557,7 +638,7 @@ private fun GraphicsSetupTab(
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
 ) {
-    // 1. Graphics Packs Selector ("Packs de gráficos")
+    // 1. Broadcast Styles Selector ("Estilos")
     SectionTitle(stringResource(R.string.section_graphics_packs))
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -577,7 +658,7 @@ private fun GraphicsSetupTab(
                     .testTag("graphics_pack_${pack.id}"),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Live broadcast preview stage showing scoreboard + top-right ESPN logo together
+                    // Live broadcast preview stage showing scoreboard + top-right ESPN logo in official proportions
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -593,10 +674,10 @@ private fun GraphicsSetupTab(
                         ) {
                             ChampionsScoreboardGraphic(
                                 match = state.match,
-                                scale = state.overlay.scoreboardScale.coerceAtMost(0.85f),
+                                scale = 0.68f,
                             )
                             Spacer(modifier = Modifier.width(18.dp))
-                            EspnBroadcastWatermark(height = 15.dp)
+                            EspnBroadcastWatermark(height = 16.dp)
                         }
                     }
 
@@ -658,50 +739,19 @@ private fun GraphicsSetupTab(
         }
     }
 
-    // 2. Scoreboard visibility & scale slider
+    // 2. Scoreboard visibility toggle (fixed official proportional size)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
         border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+        Box(modifier = Modifier.padding(14.dp)) {
             ToggleRow(
                 title = stringResource(R.string.label_show_scoreboard),
                 checked = state.overlay.showScoreboard,
                 onCheckedChange = onToggleShowScoreboard,
             )
-            if (state.overlay.showScoreboard) {
-                val pct = (state.overlay.scoreboardScale * 100f).roundToInt()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.label_scoreboard_size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SoftSilver,
-                    )
-                    Text(
-                        text = "$pct%",
-                        fontFamily = TelemetryMonoFont,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = PitchEmerald,
-                    )
-                }
-                Slider(
-                    value = state.overlay.scoreboardScale,
-                    onValueChange = onUpdateScoreboardScale,
-                    valueRange = 0.50f..1.50f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = PitchEmerald,
-                        activeTrackColor = PitchEmerald,
-                        inactiveTrackColor = SlateOutline,
-                    ),
-                    modifier = Modifier.fillMaxWidth().testTag("scoreboard_size_slider"),
-                )
-            }
         }
     }
 
@@ -878,21 +928,161 @@ private fun GraphicsSetupTab(
 @Composable
 private fun YoutubeSetupTab(
     state: StudioUiState,
+    onSyncYoutubeCredentials: (rtmpUrl: String?, streamKey: String) -> Unit,
     onUpdateRtmpUrl: (String) -> Unit,
     onUpdateStreamKey: (String) -> Unit,
     onRunConnectionTest: () -> Unit,
     onApplyRecommendedProfile: () -> Unit,
     onSelectVideoProfile: (VideoProfile) -> Unit,
     onToggleSaveRecording: (Boolean) -> Unit,
-    onToggleAutoHideHud: (Boolean) -> Unit,
     onStartBroadcast: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
+    var showYoutubeWebView by remember { mutableStateOf(false) }
 
-    val isLiveRtmp = state.connectionState is StreamConnectionState.Live
+    val isLiveRtmp = state.connectionState is StreamConnectionState.Live ||
+        state.connectionState is StreamConnectionState.Reconnecting
+
+    val clipboardText = clipboard.getText()?.text
+    val clipboardYoutubeKey = remember(clipboardText, state.streamSettings.streamKey) {
+        extractYoutubeStreamKey(clipboardText)?.takeIf { it != state.streamSettings.streamKey.trim() }
+    }
+    val clipboardRtmpUrl = remember(clipboardText) {
+        extractYoutubeRtmpUrl(clipboardText)
+    }
+
+    // 0. Zero-Config YouTube Studio WebView Sync Card
+    SectionTitle(stringResource(R.string.section_youtube_sync))
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianContainer,
+        border = BorderStroke(
+            1.dp,
+            if (state.streamSettings.hasManualKey) PitchEmerald.copy(alpha = 0.45f) else SlateOutline.copy(alpha = 0.7f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_youtube_sync),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SoftSilver,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.streamSettings.hasManualKey) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = PitchEmerald.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.6f)),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = PitchEmerald,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.badge_youtube_synced),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PitchEmerald,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = { showYoutubeWebView = true },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LiveCrimson,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_youtube_webview_button"),
+            ) {
+                Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_connect_youtube_webview),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            if (!clipboardYoutubeKey.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PitchEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = PitchEmerald,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.youtube_key_detected_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PitchEmerald,
+                            )
+                            Text(
+                                text = "${clipboardYoutubeKey.take(9)}••••••••",
+                                fontFamily = TelemetryMonoFont,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                        Button(
+                            onClick = { onSyncYoutubeCredentials(clipboardRtmpUrl, clipboardYoutubeKey) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PitchEmerald,
+                                contentColor = ObsidianBlack,
+                            ),
+                            modifier = Modifier.height(36.dp).testTag("sync_clipboard_key_button"),
+                        ) {
+                            Text(stringResource(R.string.action_sync_now), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showYoutubeWebView) {
+        YoutubeStudioSyncDialog(
+            onDismiss = { showYoutubeWebView = false },
+            onSyncedCredentials = { rtmp, key ->
+                onSyncYoutubeCredentials(rtmp, key)
+            },
+        )
+    }
 
     // 1. Direct RTMP Streaming Card
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
     SectionTitle(stringResource(R.string.section_rtmp_stream))
 
     Surface(
@@ -1175,16 +1365,6 @@ private fun YoutubeSetupTab(
             )
         }
     }
-
-    // 5. HUD Auto-hide
-    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-    SectionTitle(stringResource(R.string.section_behavior))
-
-    ToggleRow(
-        title = stringResource(R.string.label_auto_hide_hud),
-        checked = state.streamSettings.autoHideHud,
-        onCheckedChange = onToggleAutoHideHud,
-    )
 }
 
 @Composable

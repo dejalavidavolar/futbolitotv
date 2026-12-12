@@ -4,6 +4,7 @@
     <!-- Broadcast status -->
     <string name="status_connecting">CONECTANDO…</string>
     <string name="status_live">EN VIVO</string>
+    <string name="status_reconnecting">RECONECTANDO (%1$d/6)…</string>
 
     <!-- Main actions -->
     <string name="action_go_live">Transmitir</string>
@@ -19,6 +20,9 @@
     <string name="action_copy">Copiar</string>
     <string name="action_reset_match">Reiniciar partido</string>
     <string name="action_remove_logo">Quitar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_reload">Recargar</string>
+    <string name="action_open_browser">Abrir en navegador</string>
 
     <!-- HUD hints & Eco mode -->
     <string name="hint_tap_for_controls">Toca la pantalla para mostrar controles</string>
@@ -39,7 +43,9 @@
     <string name="label_home_team">Mi equipo</string>
     <string name="label_away_team">Rival</string>
     <string name="label_team_name">Nombre</string>
-    <string name="label_team_abbr">Sigla (3 letras)</string>
+    <string name="label_team_abbr">Sigla</string>
+    <string name="label_team_emblem_short">Escudo</string>
+    <string name="label_team_colors">Colores</string>
     <string name="label_color_primary">Color 1 (Superior)</string>
     <string name="label_color_secondary">Color 2 (Inferior)</string>
     <string name="label_color_brightness">Brillo / Intensidad</string>
@@ -48,19 +54,18 @@
     <string name="label_stadium_name">Estadio / Cancha (cartel de inicio)</string>
     <string name="placeholder_stadium_name">Ej: Estadio Sueños</string>
 
-    <!-- Graphics Packs & Scoreboard settings -->
-    <string name="section_graphics_packs">Packs de gráficos</string>
+    <!-- Styles & Scoreboard settings -->
+    <string name="section_graphics_packs">Estilos</string>
     <string name="pack_champions_name">Champions</string>
-    <string name="pack_champions_desc">Marcador, animación GOOOL, transición Starball y logo ESPN.</string>
+    <string name="pack_champions_desc">Marcador oficial, cartel de inicio, animación GOOOL, transición Starball y logo ESPN.</string>
     <string name="badge_pack_active">Activo</string>
     <string name="cd_espn_logo">Logo de ESPN</string>
     <string name="label_show_scoreboard">Mostrar marcador en vivo</string>
-    <string name="label_scoreboard_size">Tamaño del marcador</string>
 
     <!-- Goal instant replay settings -->
     <string name="section_goal_replay">Repetición automática de gol</string>
     <string name="label_goal_replay_enabled">Reproducir repetición al marcar gol</string>
-    <string name="subtitle_goal_replay">Muestra una repetición instantánea con transición Champions League y vuelve automáticamente al vivo.</string>
+    <string name="subtitle_goal_replay">Muestra una repetición instantánea con la transición del estilo elegido y vuelve automáticamente al vivo.</string>
     <string name="label_goal_replay_duration">Duración de la repetición</string>
     <string name="badge_replay">REPETICIÓN</string>
 
@@ -74,7 +79,16 @@
     <string name="action_stop_audio">Detener audio</string>
     <string name="action_delete_audio">Eliminar audio</string>
 
-    <!-- YouTube RTMP, Speed Test, Recording & Video Profile settings -->
+    <!-- YouTube WebView Sync, RTMP, Speed Test, Recording & Video Profile settings -->
+    <string name="section_youtube_sync">Cuenta de YouTube</string>
+    <string name="action_connect_youtube_webview">Conectar con YouTube Studio</string>
+    <string name="subtitle_youtube_sync">Inicia sesión en YouTube Studio para capturar tu clave de emisión automáticamente, sin configuraciones técnicas.</string>
+    <string name="youtube_webview_title">YouTube Studio</string>
+    <string name="youtube_webview_subtitle">Entra a Emitir y pulsa Capturar o Copiar clave</string>
+    <string name="action_capture_key">Capturar</string>
+    <string name="youtube_key_detected_title">Clave de YouTube lista</string>
+    <string name="action_sync_now">Sincronizar</string>
+    <string name="badge_youtube_synced">Clave lista</string>
     <string name="section_rtmp_stream">Transmisión por RTMP</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
@@ -99,8 +113,6 @@
     <string name="section_local_recording">Respaldo local</string>
     <string name="label_save_recording">Guardar copia del video al transmitir</string>
     <string name="subtitle_save_recording">Guarda automáticamente un respaldo en MP4 con marcador y repeticiones en Películas/Sueños TV cada vez que transmitas.</string>
-    <string name="section_behavior">Interfaz en directo</string>
-    <string name="label_auto_hide_hud">Ocultar controles automáticamente al transmitir</string>
 
     <!-- Errors & permissions -->
     <string name="camera_permission_title">Cámara lista para el partido</string>

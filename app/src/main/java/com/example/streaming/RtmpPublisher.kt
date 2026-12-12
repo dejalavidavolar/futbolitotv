@@ -81,6 +81,7 @@ class RtmpPublisher {
             }
         }
         sock.tcpNoDelay = true
+        sock.keepAlive = true
         sock.soTimeout = SOCKET_TIMEOUT_MS
         sock.sendBufferSize = 256 * 1024
 
@@ -158,6 +159,8 @@ class RtmpPublisher {
             audioScratch.write(0xAF)
             audioScratch.write(0x01) // Raw AAC frame
             audioScratch.write(rawAac, 0, rawAac.size)
+            // Coalesce audio writes into the BufferedOutputStream so they flush with the next video frame (~16-33ms),
+            // cutting TCP syscalls & cellular radio wakeups in half while maintaining low live latency.
             writeChunkLocked(
                 csid = CSID_AUDIO,
                 timestampMs = timestampMs.coerceAtLeast(0),
@@ -165,7 +168,15 @@ class RtmpPublisher {
                 msgStreamId = publishStreamId,
                 data = audioScratch.rawBuffer(),
                 length = audioScratch.length(),
+                flush = false,
             )
+        }
+    }
+
+    fun flush() {
+        if (!connected.get()) return
+        synchronized(sendLock) {
+            output?.flush()
         }
     }
 
@@ -380,6 +391,7 @@ class RtmpPublisher {
         msgStreamId: Int,
         data: ByteArray,
         length: Int,
+        flush: Boolean = true,
     ) {
         val out = output ?: throw IOException("Conexión RTMP cerrada")
         val useExtTs = timestampMs >= 0xFFFFFF
@@ -409,7 +421,9 @@ class RtmpPublisher {
             out.write(data, offset, chunk)
             offset += chunk
         }
-        out.flush()
+        if (flush) {
+            out.flush()
+        }
         bytesSentWindow.addAndGet(length.toLong() + 12L)
     }
 

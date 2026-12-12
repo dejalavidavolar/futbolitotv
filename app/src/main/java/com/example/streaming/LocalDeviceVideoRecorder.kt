@@ -44,6 +44,8 @@ class LocalDeviceVideoRecorder(
     private var lastAudioPtsUs: Long = -1L
     private var samplesWritten: Long = 0L
     private var active: Boolean = false
+    private val videoBufferInfo = MediaCodec.BufferInfo()
+    private val audioBufferInfo = MediaCodec.BufferInfo()
 
     fun start(): Boolean {
         synchronized(lock) {
@@ -165,14 +167,9 @@ class LocalDeviceVideoRecorder(
             if (normPts <= lastVideoPtsUs) normPts = lastVideoPtsUs + 1_000L
             lastVideoPtsUs = normPts
 
-            val info = MediaCodec.BufferInfo().apply {
-                offset = 0
-                size = data.size
-                presentationTimeUs = normPts
-                this.flags = flags
-            }
+            videoBufferInfo.set(0, data.size, normPts, flags)
             runCatching {
-                muxer?.writeSampleData(videoTrackIndex, ByteBuffer.wrap(data), info)
+                muxer?.writeSampleData(videoTrackIndex, ByteBuffer.wrap(data), videoBufferInfo)
                 samplesWritten++
             }
         }
@@ -186,14 +183,9 @@ class LocalDeviceVideoRecorder(
             if (normPts <= lastAudioPtsUs) normPts = lastAudioPtsUs + 1_000L
             lastAudioPtsUs = normPts
 
-            val info = MediaCodec.BufferInfo().apply {
-                offset = 0
-                size = data.size
-                presentationTimeUs = normPts
-                this.flags = flags
-            }
+            audioBufferInfo.set(0, data.size, normPts, flags)
             runCatching {
-                muxer?.writeSampleData(audioTrackIndex, ByteBuffer.wrap(data), info)
+                muxer?.writeSampleData(audioTrackIndex, ByteBuffer.wrap(data), audioBufferInfo)
             }
         }
     }

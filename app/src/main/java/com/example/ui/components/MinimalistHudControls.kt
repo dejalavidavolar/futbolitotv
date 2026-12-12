@@ -74,6 +74,7 @@ import com.example.R
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StudioUiState
+import com.example.ui.theme.CardAmber
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ObsidianContainer
@@ -120,27 +121,45 @@ fun MinimalistHudLayer(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
-                    if (state.connectionState is StreamConnectionState.Live) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(LiveCrimson),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        LiveElapsedText(liveState = state.connectionState)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "· Toca para controles",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.hint_tap_for_controls),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                        )
+                    when (val conn = state.connectionState) {
+                        is StreamConnectionState.Live -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveCrimson),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            LiveElapsedText(liveState = conn)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "· Toca para controles",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                            )
+                        }
+                        is StreamConnectionState.Reconnecting -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(CardAmber),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.status_reconnecting, conn.attempt),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = CardAmber,
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = stringResource(R.string.hint_tap_for_controls),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                            )
+                        }
                     }
                 }
             }
@@ -586,15 +605,22 @@ private fun GoLiveButton(
     onClick: () -> Unit,
 ) {
     val isLive = connectionState is StreamConnectionState.Live
-    val isConnecting = connectionState is StreamConnectionState.Connecting ||
-        connectionState is StreamConnectionState.Reconnecting
+    val reconnecting = connectionState as? StreamConnectionState.Reconnecting
+    val isConnecting = connectionState is StreamConnectionState.Connecting
+
+    val containerColor = when {
+        isLive -> LiveCrimson
+        reconnecting != null -> CardAmber
+        else -> PitchEmerald
+    }
+    val contentColor = if (isLive) Color.White else ObsidianBlack
 
     Button(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (isLive) LiveCrimson else PitchEmerald,
-            contentColor = if (isLive) Color.White else ObsidianBlack,
+            containerColor = containerColor,
+            contentColor = contentColor,
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
         modifier = Modifier
@@ -602,6 +628,19 @@ private fun GoLiveButton(
             .testTag("go_live_button"),
     ) {
         when {
+            reconnecting != null -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    strokeWidth = 2.dp,
+                    color = ObsidianBlack,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.status_reconnecting, reconnecting.attempt),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             isConnecting -> {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
@@ -668,23 +707,28 @@ fun EcoScreenBlackoutOverlay(
             modifier = Modifier.padding(24.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val reconnecting = state.connectionState as? StreamConnectionState.Reconnecting
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(
-                            if (state.connectionState is StreamConnectionState.Live) {
-                                LiveCrimson.copy(alpha = 0.65f)
-                            } else {
-                                PitchEmerald.copy(alpha = 0.55f)
+                            when {
+                                state.connectionState is StreamConnectionState.Live -> LiveCrimson.copy(alpha = 0.65f)
+                                reconnecting != null -> CardAmber.copy(alpha = 0.75f)
+                                else -> PitchEmerald.copy(alpha = 0.55f)
                             },
                         ),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.eco_mode_title),
+                    text = if (reconnecting != null) {
+                        stringResource(R.string.status_reconnecting, reconnecting.attempt)
+                    } else {
+                        stringResource(R.string.eco_mode_title)
+                    },
                     style = MaterialTheme.typography.titleSmall,
-                    color = Color.White.copy(alpha = 0.45f),
+                    color = if (reconnecting != null) CardAmber.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.45f),
                 )
             }
 

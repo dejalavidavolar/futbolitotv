@@ -123,9 +123,13 @@ fun BroadcastOverlayLayer(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
+            // Official broadcast-proportional scale derived strictly from viewport height
+            val broadcastScale = (maxHeight.value / 390f).coerceIn(0.58f, 1.30f) * 0.70f
+            val espnHeight = (24.2f * broadcastScale).dp
+
             when (overlay.graphicsPack) {
                 GraphicsPack.CHAMPIONS -> {
-                    // 1. Exact Champions League Scoreboard (Top-Left, default 70% scale)
+                    // 1. Exact Champions League Scoreboard (Top-Left, fixed official broadcast scale)
                     if (overlay.showScoreboard) {
                         Box(
                             modifier = Modifier
@@ -134,20 +138,21 @@ fun BroadcastOverlayLayer(
                         ) {
                             ChampionsScoreboardGraphic(
                                 match = match,
-                                scale = overlay.scoreboardScale,
+                                scale = broadcastScale,
                             )
                         }
                     }
 
-                    // 2. Exact semi-transparent ESPN Broadcast Watermark (Top-Right, aligned with scoreboard)
+                    // 2. Exact semi-transparent ESPN Broadcast Watermark (Top-Right, proportional to scoreboard)
                     EspnBroadcastWatermark(
+                        height = espnHeight,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 3.dp, end = 4.dp)
                             .testTag("espn_watermark_overlay"),
                     )
 
-                    // 3. Official UEFA Champions League 5-Second Match-Start Intro Card (centered)
+                    // 3. Official UEFA Champions League 5-Second Match-Start Intro Card (part of Champions style)
                     match.activeMatchIntro?.let { intro ->
                         ChampionsMatchIntroOverlay(
                             intro = intro,
@@ -175,14 +180,18 @@ fun BroadcastOverlayLayer(
             ReplayCornerBadge()
         }
 
-        // 5. Full-Bleed Exact 2024-26 UEFA Champions League Electric-Blue Starball Replay Transition Wipe
+        // 5. Full-Bleed Style-Driven Replay Transition Wipe
         replayTransition?.let { event ->
-            ChampionsReplayTransitionOverlay(
-                event = event,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("ucl_replay_transition_overlay"),
-            )
+            when (overlay.graphicsPack) {
+                GraphicsPack.CHAMPIONS -> {
+                    ChampionsReplayTransitionOverlay(
+                        event = event,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("ucl_replay_transition_overlay"),
+                    )
+                }
+            }
         }
     }
 }

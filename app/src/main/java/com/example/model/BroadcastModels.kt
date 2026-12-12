@@ -129,7 +129,6 @@ data class MatchState(
 data class OverlayConfig(
     val graphicsPack: GraphicsPack = GraphicsPack.CHAMPIONS,
     val showScoreboard: Boolean = true,
-    val scoreboardScale: Float = 0.70f,
     val goalAudioEnabled: Boolean = true,
     val goalAudioClips: List<GoalAudioClip> = emptyList(),
     val goalReplayEnabled: Boolean = true,
@@ -141,7 +140,6 @@ data class StreamSettings(
     val streamKey: String = "",
     val videoProfile: VideoProfile = VideoProfile.HD_720_30,
     val saveRecordingToDevice: Boolean = true,
-    val autoHideHud: Boolean = true,
 ) {
     val hasManualKey: Boolean
         get() = rtmpUrl.isNotBlank() && streamKey.isNotBlank()

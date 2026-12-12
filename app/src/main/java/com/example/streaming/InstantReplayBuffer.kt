@@ -287,14 +287,14 @@ class LocalPreviewReplayRecorder(
         drainJob?.cancel()
         drainJob = scope.launch {
             val info = MediaCodec.BufferInfo()
-            var lastSyncRequestMs = System.currentTimeMillis()
+            var lastKeyFrameMs = System.currentTimeMillis()
             val startWallNano = System.nanoTime()
 
             while (isActive && isRunning.get()) {
-                // Request hardware IDR keyframe every 1.5s: saves ~33% encoder power while keeping full 10-15s replays
+                // Only request a manual IDR keyframe if >= 2.0s elapsed without a natural encoder keyframe
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastSyncRequestMs >= 1_500L) {
-                    lastSyncRequestMs = nowMs
+                if (nowMs - lastKeyFrameMs >= 2_000L) {
+                    lastKeyFrameMs = nowMs
                     runCatching { codec.setParameters(syncFrameBundle) }
                 }
 
@@ -311,6 +311,9 @@ class LocalPreviewReplayRecorder(
                         try {
                             val buf = codec.getOutputBuffer(outIdx)
                             val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                lastKeyFrameMs = System.currentTimeMillis()
+                            }
                             if (buf != null && info.size > 0 && !isConfig && !isPaused.get()) {
                                 buf.position(info.offset)
                                 buf.limit(info.offset + info.size)
