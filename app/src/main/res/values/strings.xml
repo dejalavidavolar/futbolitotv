@@ -25,7 +25,7 @@
     <string name="eco_mode_title">Modo Pantalla Eco</string>
 
     <!-- Goal alert -->
-    <string name="banner_goal_title">¡GOOOL!</string>
+    <string name="banner_goal_title">GOOOL</string>
 
     <!-- Setup tabs (4 clean tabs) -->
     <string name="tab_match">Partido</string>
@@ -48,16 +48,14 @@
     <string name="label_stadium_name">Estadio / Cancha (cartel de inicio)</string>
     <string name="placeholder_stadium_name">Ej: Estadio Sueños</string>
 
-    <!-- Graphics settings -->
+    <!-- Graphics Packs & Scoreboard settings -->
+    <string name="section_graphics_packs">Packs de gráficos</string>
+    <string name="pack_champions_name">Champions</string>
+    <string name="pack_champions_desc">Marcador, animación GOOOL, transición Starball y logo ESPN.</string>
+    <string name="badge_pack_active">Activo</string>
+    <string name="cd_espn_logo">Logo de ESPN</string>
     <string name="label_show_scoreboard">Mostrar marcador en vivo</string>
     <string name="label_scoreboard_size">Tamaño del marcador</string>
-    <string name="section_overlays">Marca de canal</string>
-    <string name="label_watermark">Mostrar ícono de canal</string>
-    <string name="label_watermark_size">Tamaño del ícono</string>
-    <string name="label_watermark_pos_x">Posición horizontal (Izq ↔ Der)</string>
-    <string name="label_watermark_pos_y">Posición vertical (Arr ↔ Abj)</string>
-    <string name="action_pick_watermark_icon">Elegir ícono</string>
-    <string name="action_change_watermark_icon">Cambiar ícono</string>
 
     <!-- Goal instant replay settings -->
     <string name="section_goal_replay">Repetición automática de gol</string>

@@ -1,18 +1,17 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,11 +46,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -68,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.GoalBanner
+import com.example.model.GraphicsPack
 import com.example.model.MatchIntroBanner
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
@@ -77,34 +76,37 @@ import com.example.model.TeamInfo
 import com.example.ui.theme.StudioSansFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.sin
 
-// Exact Champions League broadcast palette sampled from reference graphics
-private val UclStarballBlue = Color(0xFF0011BB)
-private val UclDeepNavy = Color(0xFF020056)
-private val UclRoyalEdge = Color(0xFF1124F0)
-private val UclRoyalMid = Color(0xFF0B1CCB)
-private val UclNavyFade = Color(0xFF060E78)
-private val UclChevronGlow = Color(0xFF1E5EFF)
-private val UclDividerGlow = Color(0xFF1868FF)
-private val UclWipeMagenta = Color(0xFFCA32FA)
-private val UclWipeViolet = Color(0xFF772FF8)
-private val UclWipeBlue = Color(0xFF1144F0)
-private val UclWipeCyan = Color(0xFF338EF7)
+// Exact 2024-26 UEFA Champions League broadcast palette sampled pixel-for-pixel from reference clips
+private val UclStarballRoyal = Color(0xFF0A24EE)
+private val UclClockText = Color(0xFF141928)
+private val UclScoreCenterNavy = Color(0xFF030564)
+private val UclTeamOuterRoyal = Color(0xFF0815CF)
+private val UclTeamMidRoyal = Color(0xFF060FB5)
+private val UclTeamInnerNavy = Color(0xFF040885)
+private val UclGoalBarOuterBlue = Color(0xFF0610BD)
+private val UclGoalBarCenterBlue = Color(0xFF0B22E8)
+private val UclIntroSheenCyan = Color(0xFF2CE5FF)
+private val UclIntroSheenLime = Color(0xFF7AF73C)
 
-private const val PHASE_RESTING = 0
-private const val PHASE_STRIKER_SHOT = 1
-private const val PHASE_CHUPETE_CELEBRATION = 2
-private const val PHASE_GOAL_TEXT = 3
+private const val GOAL_STAGE_RESTING = 0
+private const val GOAL_STAGE_KIT_WIPE = 1
+private const val GOAL_STAGE_GOOOL_REVEAL = 2
+private const val GOAL_STAGE_GOOOL_ZOOM = 3
+private const val GOAL_STAGE_RESTORE_WIPE = 4
+private const val GOAL_STAGE_SCORE_ROLL = 5
+
+private val KineticZoomEaseIn = CubicBezierEasing(0.45f, 0.0f, 0.90f, 0.45f)
+private val BroadcastWipeEase = CubicBezierEasing(0.22f, 0.0f, 0.25f, 1.0f)
 
 /**
- * Broadcast overlay layer:
- * - Configurable-size Champions League scoreboard pinned Top-Left (70% default) with optimized broadcast goal animations
- * - Movable & resizable transparent icon-only channel watermark (X/Y user-adjustable)
- * - Exact UEFA Champions League 5-second Match Intro Card on clock start
- * - Flush bottom-right white "REPETICIÓN" broadcast badge during instant goal replays
- * - Official UEFA Champions League "Kick of Light" 3D Glass Starball full-screen replay wipe transition
+ * Broadcast overlay layer driven by the selected GraphicsPack (currently "Champions"):
+ * - Pixel-exact 2024-26 UEFA Champions League scoreboard pinned Top-Left (70% default) with
+ *   exact 5-phase broadcast goal animation (kit wipe -> royal blue GOOOL -> kinetic zoom -> restore -> vertical score roll)
+ * - Exact semi-transparent italic ESPN broadcast wordmark pinned Top-Right
+ * - Official UEFA Champions League 5-second Match Intro Card on clock start
+ * - Airy flush bottom-right "REPETICIÓN" broadcast tag during instant goal replays
+ * - Exact translucent electric cobalt-blue UEFA Starball with luminous lime/cyan edges replay transition wipe
  */
 @Composable
 fun BroadcastOverlayLayer(
@@ -115,68 +117,56 @@ fun BroadcastOverlayLayer(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Safe-inset broadcast HUD elements (scoreboard + centered match intro)
+        // Safe-inset broadcast HUD elements (scoreboard + ESPN logo + centered match intro)
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            // 1. Exact Champions League Scoreboard (always Top-Left, default 70% scale)
-            if (overlay.showScoreboard) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .testTag("live_scoreboard_overlay"),
-                ) {
-                    ChampionsScoreboardGraphic(
-                        match = match,
-                        scale = overlay.scoreboardScale,
+            when (overlay.graphicsPack) {
+                GraphicsPack.CHAMPIONS -> {
+                    // 1. Exact Champions League Scoreboard (Top-Left, default 70% scale)
+                    if (overlay.showScoreboard) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .testTag("live_scoreboard_overlay"),
+                        ) {
+                            ChampionsScoreboardGraphic(
+                                match = match,
+                                scale = overlay.scoreboardScale,
+                            )
+                        }
+                    }
+
+                    // 2. Exact semi-transparent ESPN Broadcast Watermark (Top-Right, aligned with scoreboard)
+                    EspnBroadcastWatermark(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = 4.dp)
+                            .testTag("espn_watermark_overlay"),
                     )
+
+                    // 3. Official UEFA Champions League 5-Second Match-Start Intro Card (centered)
+                    match.activeMatchIntro?.let { intro ->
+                        ChampionsMatchIntroOverlay(
+                            intro = intro,
+                            home = match.home,
+                            away = match.away,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .testTag("ucl_match_intro_overlay"),
+                        )
+                    }
                 }
             }
-
-            // 2. Exact UEFA Champions League 5-Second Match-Start Intro Overlay (centered)
-            match.activeMatchIntro?.let { intro ->
-                ChampionsMatchIntroOverlay(
-                    intro = intro,
-                    home = match.home,
-                    away = match.away,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .testTag("ucl_match_intro_overlay"),
-                )
-            }
         }
 
-        // 3. Full-range Movable & Resizable Transparent Icon-Only Channel Watermark (reaches top/bottom edges)
-        if (overlay.showWatermark && !overlay.watermarkLogoUri.isNullOrBlank()) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                val iconSize = overlay.watermarkSizeDp.coerceIn(24f, 96f).dp
-                val availW = (maxWidth - iconSize).coerceAtLeast(0.dp)
-                val availH = (maxHeight - iconSize).coerceAtLeast(0.dp)
-                val offsetX = availW * overlay.watermarkOffsetX.coerceIn(0f, 1f)
-                val offsetY = availH * overlay.watermarkOffsetY.coerceIn(0f, 1f)
-
-                TransparentChannelWatermark(
-                    logoUri = overlay.watermarkLogoUri,
-                    sizeDp = overlay.watermarkSizeDp,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = offsetX, y = offsetY)
-                        .testTag("watermark_overlay"),
-                )
-            }
-        }
-
-        // 4. Flush Bottom-Right White "REPETICIÓN" Broadcast Badge (aligned cleanly to screen edge)
+        // 4. Flush Bottom-Right airy "REPETICIÓN" Broadcast Tag
         AnimatedVisibility(
             visible = match.isReplayActive,
-            enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(240)),
-            exit = slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(200)),
+            enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
+            exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 18.dp)
@@ -185,7 +175,7 @@ fun BroadcastOverlayLayer(
             ReplayCornerBadge()
         }
 
-        // 5. Full-Bleed Official UEFA Champions League "Kick of Light" 3D Glass Starball Replay Transition Wipe
+        // 5. Full-Bleed Exact 2024-26 UEFA Champions League Electric-Blue Starball Replay Transition Wipe
         replayTransition?.let { event ->
             ChampionsReplayTransitionOverlay(
                 event = event,
@@ -197,8 +187,39 @@ fun BroadcastOverlayLayer(
     }
 }
 
-// ReplayCornerBadge & ChampionsReplayTransitionOverlay are implemented in ChampionsReplayGraphics.kt
-
+/**
+ * Exact Top-Right ESPN broadcast wordmark matching the reference clips:
+ * semi-transparent crisp white horizontal-sliced italic ESPN with ultra-subtle shadow contrast.
+ */
+@Composable
+fun EspnBroadcastWatermark(
+    modifier: Modifier = Modifier,
+    height: Dp = 17.dp,
+) {
+    val width = height * 4.0f
+    Box(modifier = modifier.size(width = width, height = height)) {
+        // Subtle dark contrast shadow so ESPN reads cleanly over bright stadium lights or white kits
+        Image(
+            painter = painterResource(id = R.drawable.ic_espn_logo),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(Color.Black),
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = 1.dp, y = 1.dp)
+                .alpha(0.28f),
+        )
+        // Main crisp semi-transparent white broadcast logo
+        Image(
+            painter = painterResource(id = R.drawable.ic_espn_logo),
+            contentDescription = stringResource(R.string.cd_espn_logo),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.70f),
+        )
+    }
+}
 
 /**
  * Exact UEFA Champions League Match-Start Card Overlay matching the reference broadcast graphic.
@@ -275,7 +296,7 @@ fun ChampionsMatchIntroOverlay(
                     scaleX = cardScale.value
                     scaleY = cardScale.value
                 }
-                .background(UclStarballBlue)
+                .background(UclStarballRoyal)
                 .clipToBounds(),
         ) {
             Image(
@@ -418,9 +439,9 @@ fun ChampionsMatchIntroOverlay(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                UclWipeCyan.copy(alpha = 0.22f),
+                                UclIntroSheenCyan.copy(alpha = 0.22f),
                                 Color.White.copy(alpha = 0.28f),
-                                UclWipeMagenta.copy(alpha = 0.18f),
+                                UclIntroSheenLime.copy(alpha = 0.18f),
                                 Color.Transparent,
                             ),
                             startX = startX,
@@ -470,7 +491,7 @@ private fun IntroTeamCrest(
                 modifier = Modifier
                     .size(size * 0.66f)
                     .clip(CircleShape)
-                    .background(UclDeepNavy.copy(alpha = 0.84f)),
+                    .background(UclScoreCenterNavy.copy(alpha = 0.88f)),
             ) {
                 Text(
                     text = team.abbreviation.take(3).uppercase(),
@@ -489,8 +510,13 @@ private fun IntroTeamCrest(
 }
 
 /**
- * Pixel-faithful Champions League broadcast scoreboard scaled crisply in vector space (70% default).
- * Features cinematic, well-paced broadcast goal animations so every frame reads clearly.
+ * Pixel-exact clone of the 2024-26 UEFA Champions League broadcast scoreboard (70% default)
+ * with the exact 5-phase broadcast goal animation (only substituting "GOAL" with "GOOOL"):
+ * 1. Scoring team's 2-color horizontal kit split expands rapidly across 100% of the match bar
+ * 2. Electric royal-blue push-wipe unveils bold condensed italic white "GOOOL"
+ * 3. Brief clean hold followed by dramatic kinetic zoom-in slant expansion across the clipped bar
+ * 4. Resting scoreboard wipes back in holding the previous score
+ * 5. Scoring team's digit performs a crisp vertical slot-machine roll to the new score
  */
 @Composable
 fun ChampionsScoreboardGraphic(
@@ -499,106 +525,82 @@ fun ChampionsScoreboardGraphic(
     modifier: Modifier = Modifier,
 ) {
     val s = scale.coerceIn(0.50f, 1.50f)
-    val barHeight = (36f * s).dp
-    val starBoxWidth = (36f * s).dp
-    val clockWidth = (76f * s).dp
-    val moduleGap = (10f * s).dp
-    val stripeWidth = (7f * s).dp
-    val teamPanelWidth = (80f * s).dp
-    val scoreZoneWidth = (78f * s).dp
+    val barHeight = (34f * s).dp
+    val starBoxWidth = (34f * s).dp
+    val clockWidth = (74f * s).dp
+    val moduleGap = (5f * s).dp
+    val stripeWidth = (5.2f * s).dp
+    val teamPanelWidth = (72f * s).dp
+    val scoreZoneWidth = (68f * s).dp
     val matchBarWidth = stripeWidth + teamPanelWidth + scoreZoneWidth + teamPanelWidth + stripeWidth
 
     val activeGoal = match.activeGoalBanner
+    val goalTitle = stringResource(R.string.banner_goal_title)
 
-    // Smooth, unhurried Champions League broadcast goal choreography
-    var goalPhase by remember { mutableIntStateOf(PHASE_RESTING) }
-    val wipeProgress = remember { Animatable(0f) }
-    val emblemFlipDegrees = remember { Animatable(90f) }
-    val strikerProgress = remember { Animatable(0f) }
-    val chupeteProgress = remember { Animatable(0f) }
-    val goalBurstProgress = remember { Animatable(0f) }
+    var goalStage by remember { mutableIntStateOf(GOAL_STAGE_RESTING) }
+    val kitWipeProgress = remember { Animatable(0f) }
+    val blueRevealProgress = remember { Animatable(0f) }
+    val goalZoomProgress = remember { Animatable(0f) }
+    val restoreWipeProgress = remember { Animatable(0f) }
+    val scoreRollProgress = remember { Animatable(0f) }
 
     LaunchedEffect(activeGoal?.id) {
         if (activeGoal != null) {
-            goalPhase = PHASE_RESTING
-            wipeProgress.snapTo(0f)
-            emblemFlipDegrees.snapTo(90f)
-            strikerProgress.snapTo(0f)
-            chupeteProgress.snapTo(0f)
-            goalBurstProgress.snapTo(0f)
+            kitWipeProgress.snapTo(0f)
+            blueRevealProgress.snapTo(0f)
+            goalZoomProgress.snapTo(0f)
+            restoreWipeProgress.snapTo(0f)
+            scoreRollProgress.snapTo(0f)
 
-            // 1. Cinematic Entry Wipe (480ms) + 3D Y-Axis Emblem Flip In (320ms)
-            wipeProgress.animateTo(
-                targetValue = 0.50f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            )
-            goalPhase = PHASE_STRIKER_SHOT
-            val flipJob = launch {
-                emblemFlipDegrees.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                )
-            }
-            wipeProgress.animateTo(
+            // Phase 1: Scoring team's 2-color horizontal kit bar expands rapidly across the match bar (0..420ms)
+            goalStage = GOAL_STAGE_KIT_WIPE
+            kitWipeProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 280, easing = BroadcastWipeEase),
             )
-            flipJob.join()
-            wipeProgress.snapTo(0f)
+            delay(130L)
 
-            // 2. Unhurried Broadcast Artwork Stage
-            if (activeGoal.isHome) {
-                // Home team (Mi equipo): Striker volley into net (1.35s) -> Chupete Suazo celebration (1.65s)
-                strikerProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1_350, easing = LinearEasing),
-                )
-                goalPhase = PHASE_CHUPETE_CELEBRATION
-                chupeteProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1_650, easing = LinearEasing),
-                )
-            } else {
-                // Away team (Rival): Striker volley into net ONLY (1.55s, no celebration)
-                strikerProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1_550, easing = LinearEasing),
-                )
-            }
-
-            // 3. Modern Kinetic Flare Reveal of ¡GOOOL! (520ms)
-            goalPhase = PHASE_GOAL_TEXT
-            goalBurstProgress.animateTo(
+            // Phase 2: Electric royal-blue push-wipe sweeps across, revealing bold italic "GOOOL" (410..740ms)
+            goalStage = GOAL_STAGE_GOOOL_REVEAL
+            blueRevealProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 320, easing = BroadcastWipeEase),
             )
 
-            // 4. Clean Hold of ¡GOOOL! (2.1s)
-            delay(2_100L)
-
-            // 5. Smooth Exit Wipe + 3D Emblem Flip Out (480ms)
-            val flipOutJob = launch {
-                emblemFlipDegrees.animateTo(
-                    targetValue = -90f,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                )
-            }
-            wipeProgress.snapTo(0f)
-            wipeProgress.animateTo(
-                targetValue = 0.50f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            // Phase 3: Crisp hold + iconic kinetic zoom-in slant expansion of "GOOOL" (740..1580ms)
+            goalStage = GOAL_STAGE_GOOOL_ZOOM
+            goalZoomProgress.animateTo(
+                targetValue = 0.14f,
+                animationSpec = tween(durationMillis = 300, easing = LinearEasing),
             )
-            flipOutJob.join()
-            goalPhase = PHASE_RESTING
-            wipeProgress.animateTo(
+            goalZoomProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 520, easing = KineticZoomEaseIn),
             )
-            wipeProgress.snapTo(0f)
+
+            // Phase 4: Resting match bar wipes back in cleanly, still holding previous score (1560..1860ms)
+            goalStage = GOAL_STAGE_RESTORE_WIPE
+            restoreWipeProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = BroadcastWipeEase),
+            )
+
+            // Phase 5: Brief beat on old score, then crisp vertical slot roll of scoring team's digit (1860..2360ms)
+            goalStage = GOAL_STAGE_SCORE_ROLL
+            delay(110L)
+            scoreRollProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 290, easing = FastOutSlowInEasing),
+            )
+            delay(100L)
+            goalStage = GOAL_STAGE_RESTING
         } else {
-            goalPhase = PHASE_RESTING
-            wipeProgress.snapTo(0f)
-            emblemFlipDegrees.snapTo(90f)
+            goalStage = GOAL_STAGE_RESTING
+            kitWipeProgress.snapTo(0f)
+            blueRevealProgress.snapTo(0f)
+            goalZoomProgress.snapTo(0f)
+            restoreWipeProgress.snapTo(0f)
+            scoreRollProgress.snapTo(0f)
         }
     }
 
@@ -606,7 +608,7 @@ fun ChampionsScoreboardGraphic(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.height(barHeight),
     ) {
-        // Left Module: Cobalt Blue Champions Starball Box + Attached Pure White Clock Box
+        // Left Module: Electric Royal-Blue Champions Starball Square + Pure White Clock Box
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.height(barHeight),
@@ -616,13 +618,13 @@ fun ChampionsScoreboardGraphic(
                 modifier = Modifier
                     .width(starBoxWidth)
                     .fillMaxHeight()
-                    .background(UclStarballBlue),
+                    .background(UclStarballRoyal),
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_ucl_starball),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size((27f * s).dp),
+                    modifier = Modifier.size((24.5f * s).dp),
                 )
             }
 
@@ -635,12 +637,12 @@ fun ChampionsScoreboardGraphic(
             ) {
                 Text(
                     text = match.formattedClock(),
-                    color = Color(0xFF0A0A0A),
+                    color = UclClockText,
                     style = TextStyle(
                         fontFamily = StudioSansFont,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = (18f * s).sp,
-                        letterSpacing = (0.3f * s).sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = (17f * s).sp,
+                        letterSpacing = (0.2f * s).sp,
                         fontFeatureSettings = "tnum",
                     ),
                     maxLines = 1,
@@ -650,252 +652,287 @@ fun ChampionsScoreboardGraphic(
 
         Spacer(modifier = Modifier.width(moduleGap))
 
-        // Right Module: Main Match Bar
+        // Right Module: Main Match Bar (strictly clipped for crisp UEFA wipes & kinetic GOOOL zoom)
         Box(
             modifier = Modifier
                 .width(matchBarWidth)
                 .fillMaxHeight()
-                .background(UclDeepNavy)
+                .background(UclScoreCenterNavy)
                 .clipToBounds(),
         ) {
-            if (activeGoal != null && goalPhase != PHASE_RESTING) {
-                ChampionsGoalInBarContent(
-                    banner = activeGoal,
-                    scale = s,
-                    stripeWidth = stripeWidth,
-                    teamPanelWidth = teamPanelWidth,
-                    goalPhase = goalPhase,
-                    emblemFlipDegrees = emblemFlipDegrees.value,
-                    strikerProgress = strikerProgress.value,
-                    chupeteProgress = chupeteProgress.value,
-                    goalBurstProgress = goalBurstProgress.value,
-                )
+            // Determine what score each side displays (holds previousScore until Phase 5 vertical roll!)
+            val isGoalAnimating = activeGoal != null && goalStage != GOAL_STAGE_RESTING
+            val holdOldScore = isGoalAnimating && goalStage < GOAL_STAGE_SCORE_ROLL
+            val isRollingScore = isGoalAnimating && goalStage == GOAL_STAGE_SCORE_ROLL
+
+            val homeDisplayScore = if (holdOldScore && activeGoal?.isHome == true) {
+                activeGoal.previousScore
             } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    TwoToneKitStripe(
-                        topColor = Color(match.home.colorArgb),
-                        bottomColor = Color(match.home.secondaryColorArgb),
-                        width = stripeWidth,
-                    )
-
-                    ChevronTeamPanel(
-                        abbreviation = match.home.abbreviation,
-                        isLeftSide = true,
-                        width = teamPanelWidth,
-                        scale = s,
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .width(scoreZoneWidth)
-                            .fillMaxHeight()
-                            .background(UclDeepNavy),
-                    ) {
-                        AnimatedScoreDigit(score = match.home.score, scale = s)
-                        Spacer(modifier = Modifier.width((10f * s).dp))
-                        Box(
-                            modifier = Modifier
-                                .width((1.5f * s).dp)
-                                .height((20f * s).dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            UclDividerGlow,
-                                            UclDividerGlow,
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                ),
-                        )
-                        Spacer(modifier = Modifier.width((10f * s).dp))
-                        AnimatedScoreDigit(score = match.away.score, scale = s)
-                    }
-
-                    ChevronTeamPanel(
-                        abbreviation = match.away.abbreviation,
-                        isLeftSide = false,
-                        width = teamPanelWidth,
-                        scale = s,
-                    )
-
-                    TwoToneKitStripe(
-                        topColor = Color(match.away.colorArgb),
-                        bottomColor = Color(match.away.secondaryColorArgb),
-                        width = stripeWidth,
-                    )
-                }
+                match.home.score
+            }
+            val awayDisplayScore = if (holdOldScore && activeGoal?.isHome == false) {
+                activeGoal.previousScore
+            } else {
+                match.away.score
             }
 
-            // Magenta -> Violet -> Blue -> Cyan sweeping wipe overlay
-            val wp = wipeProgress.value
-            if (wp > 0.001f && wp < 0.999f) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandW = size.width * 1.15f
-                    val startX = -bandW + (size.width + bandW) * wp
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                UclWipeMagenta.copy(alpha = 0.0f),
-                                UclWipeMagenta,
-                                UclWipeViolet,
-                                UclWipeBlue,
-                                UclWipeCyan,
-                                UclWipeCyan.copy(alpha = 0.0f),
-                            ),
-                            startX = startX,
-                            endX = startX + bandW,
-                        ),
-                        topLeft = Offset.Zero,
-                        size = size,
+            // Base Resting Scoreboard Layer (visible at rest, underneath Phase 1 kit wipe, and during Phase 5 roll)
+            if (!isGoalAnimating || goalStage == GOAL_STAGE_KIT_WIPE || goalStage == GOAL_STAGE_SCORE_ROLL) {
+                ChampionsRestingMatchBar(
+                    match = match,
+                    homeDisplayScore = homeDisplayScore,
+                    awayDisplayScore = awayDisplayScore,
+                    homeRollingFrom = if (isRollingScore && activeGoal?.isHome == true) activeGoal.previousScore else null,
+                    awayRollingFrom = if (isRollingScore && activeGoal?.isHome == false) activeGoal.previousScore else null,
+                    rollProgress = scoreRollProgress.value,
+                    stripeWidth = stripeWidth,
+                    teamPanelWidth = teamPanelWidth,
+                    scoreZoneWidth = scoreZoneWidth,
+                    scale = s,
+                )
+            }
+
+            // Exact UEFA Goal Animation Layers (Phases 1..4)
+            if (activeGoal != null && goalStage in GOAL_STAGE_KIT_WIPE..GOAL_STAGE_RESTORE_WIPE) {
+                val fromLeft = activeGoal.isHome
+                val topKitColor = Color(activeGoal.accentColorArgb)
+                val bottomKitColor = Color(activeGoal.secondaryColorArgb)
+
+                // Phase 1 & 2: Horizontal 2-Color Kit Split Wipe (expands 0->1, then gets pushed away by royal blue!)
+                if (goalStage == GOAL_STAGE_KIT_WIPE || goalStage == GOAL_STAGE_GOOOL_REVEAL) {
+                    val kitFraction = if (goalStage == GOAL_STAGE_KIT_WIPE) kitWipeProgress.value else 1f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("centered_goal_overlay"),
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val drawW = w * kitFraction.coerceIn(0f, 1f)
+                            val startX = if (fromLeft) 0f else w - drawW
+                            drawRect(
+                                color = topKitColor,
+                                topLeft = Offset(startX, 0f),
+                                size = androidx.compose.ui.geometry.Size(drawW, h / 2f),
+                            )
+                            drawRect(
+                                color = bottomKitColor,
+                                topLeft = Offset(startX, h / 2f),
+                                size = androidx.compose.ui.geometry.Size(drawW, h / 2f),
+                            )
+                        }
+                    }
+                }
+
+                // Phase 2, 3 & 4 background: Electric Royal Blue Bar + Bold Condensed Italic "GOOOL" with Kinetic Zoom
+                if (goalStage == GOAL_STAGE_GOOOL_REVEAL ||
+                    goalStage == GOAL_STAGE_GOOOL_ZOOM ||
+                    goalStage == GOAL_STAGE_RESTORE_WIPE
+                ) {
+                    val revealFraction = if (goalStage == GOAL_STAGE_GOOOL_REVEAL) {
+                        blueRevealProgress.value.coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+                    val zoomP = when (goalStage) {
+                        GOAL_STAGE_GOOOL_REVEAL -> 0f
+                        GOAL_STAGE_GOOOL_ZOOM -> goalZoomProgress.value.coerceIn(0f, 1f)
+                        else -> 1f
+                    }
+                    ChampionsKineticGooolLayer(
+                        text = goalTitle,
+                        revealFraction = revealFraction,
+                        fromLeft = fromLeft,
+                        zoomProgress = zoomP,
+                        scale = s,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("centered_goal_overlay"),
                     )
+                }
+
+                // Phase 4: Clean Horizontal Wipe Back to the Resting Match Bar (holding previousScore)
+                if (goalStage == GOAL_STAGE_RESTORE_WIPE) {
+                    val rp = restoreWipeProgress.value.coerceIn(0f, 1f)
+                    val revealWidth = matchBarWidth * rp
+                    Box(
+                        modifier = Modifier
+                            .align(if (fromLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                            .width(revealWidth)
+                            .fillMaxHeight()
+                            .clipToBounds(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(if (fromLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                                .width(matchBarWidth)
+                                .fillMaxHeight(),
+                        ) {
+                            ChampionsRestingMatchBar(
+                                match = match,
+                                homeDisplayScore = homeDisplayScore,
+                                awayDisplayScore = awayDisplayScore,
+                                homeRollingFrom = null,
+                                awayRollingFrom = null,
+                                rollProgress = 0f,
+                                stripeWidth = stripeWidth,
+                                teamPanelWidth = teamPanelWidth,
+                                scoreZoneWidth = scoreZoneWidth,
+                                scale = s,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+/**
+ * Exact resting match bar matching `scoreboard_bright.png`:
+ * - Thin 2-color vertical kit stripes at far left & far right
+ * - Vibrant royal-blue team panels fading softly along a subtle inward curve into the solid deep-navy score zone
+ * - NO bright glow outlines and NO vertical divider between home & away scores
+ */
 @Composable
-private fun ChampionsGoalInBarContent(
-    banner: GoalBanner,
-    scale: Float,
+private fun ChampionsRestingMatchBar(
+    match: MatchState,
+    homeDisplayScore: Int,
+    awayDisplayScore: Int,
+    homeRollingFrom: Int?,
+    awayRollingFrom: Int?,
+    rollProgress: Float,
     stripeWidth: Dp,
     teamPanelWidth: Dp,
-    goalPhase: Int,
-    emblemFlipDegrees: Float,
-    strikerProgress: Float,
-    chupeteProgress: Float,
-    goalBurstProgress: Float,
+    scoreZoneWidth: Dp,
+    scale: Float,
 ) {
-    Box(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxSize()
-            .testTag("centered_goal_overlay"),
+            .background(UclScoreCenterNavy),
     ) {
+        TwoToneKitStripe(
+            topColor = Color(match.home.colorArgb),
+            bottomColor = Color(match.home.secondaryColorArgb),
+            width = stripeWidth,
+        )
+
+        ChampionsTeamPanel(
+            abbreviation = match.home.abbreviation,
+            isLeftSide = true,
+            width = teamPanelWidth,
+            scale = scale,
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .width(scoreZoneWidth)
+                .fillMaxHeight()
+                .background(UclScoreCenterNavy),
         ) {
-            TwoToneKitStripe(
-                topColor = Color(banner.accentColorArgb),
-                bottomColor = Color(banner.secondaryColorArgb),
-                width = stripeWidth,
-            )
-
-            ChevronTeamPanel(
-                abbreviation = banner.teamAbbr,
-                isLeftSide = true,
-                width = teamPanelWidth,
+            SlotRollScoreDigit(
+                currentScore = homeDisplayScore,
+                rollingFrom = homeRollingFrom,
+                rollProgress = rollProgress,
                 scale = scale,
             )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(UclDeepNavy, UclDeepNavy, UclNavyFade, UclRoyalEdge),
-                        ),
-                    )
-                    .padding(start = (6f * scale).dp, end = (8f * scale).dp),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size((28f * scale).dp)
-                        .graphicsLayer {
-                            rotationY = emblemFlipDegrees
-                            cameraDistance = 10f * density
-                            alpha = if (kotlin.math.abs(emblemFlipDegrees) >= 88f) 0f else 1f
-                        },
-                ) {
-                    if (!banner.teamLogoUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = banner.teamLogoUri,
-                            contentDescription = banner.teamName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size((28f * scale).dp),
-                        )
-                    } else {
-                        FallbackTeamEmblemShield(
-                            abbr = banner.teamAbbr,
-                            accentColor = Color(banner.accentColorArgb),
-                            scale = scale,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width((6f * scale).dp))
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                ) {
-                    when (goalPhase) {
-                        PHASE_STRIKER_SHOT -> {
-                            GoalStrikerActionStage(
-                                progress = strikerProgress,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        PHASE_CHUPETE_CELEBRATION -> {
-                            ChupeteCelebrationStage(
-                                progress = chupeteProgress,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        PHASE_GOAL_TEXT -> {
-                            val textRevealAlpha = (goalBurstProgress * 1.8f).coerceIn(0f, 1f)
-                            val textScale = 0.86f + 0.14f * (goalBurstProgress * 1.4f).coerceIn(0f, 1f)
-                            Text(
-                                text = stringResource(R.string.banner_goal_title),
-                                color = Color.White,
-                                style = TextStyle(
-                                    fontFamily = StudioSansFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (18f * scale).sp,
-                                    letterSpacing = (1.6f * scale).sp,
-                                ),
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        alpha = textRevealAlpha
-                                        scaleX = textScale
-                                        scaleY = textScale
-                                    },
-                            )
-                            GoalTextBurstOverlay(
-                                progress = goalBurstProgress,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.width((20f * scale).dp))
+            SlotRollScoreDigit(
+                currentScore = awayDisplayScore,
+                rollingFrom = awayRollingFrom,
+                rollProgress = rollProgress,
+                scale = scale,
+            )
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height((2f * scale).dp)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(UclWipeMagenta, UclWipeViolet, UclWipeBlue, UclWipeCyan),
-                    ),
-                ),
+        ChampionsTeamPanel(
+            abbreviation = match.away.abbreviation,
+            isLeftSide = false,
+            width = teamPanelWidth,
+            scale = scale,
         )
+
+        TwoToneKitStripe(
+            topColor = Color(match.away.colorArgb),
+            bottomColor = Color(match.away.secondaryColorArgb),
+            width = stripeWidth,
+        )
+    }
+}
+
+/**
+ * Exact UEFA Champions League kinetic "GOOOL" panel (cloning G3 Rows 6-8 frame-by-frame):
+ * - Wipes across in rich electric royal blue from the scoring side
+ * - Bold, ultra-condensed, strongly slanted italic pure-white "GOOOL"
+ * - Smoothly zooms up to ~3.15x horizontally & ~2.75x vertically inside the clipped bar so the slanted
+ *   white strokes expand into iconic diagonal white kinetic bars slicing across the royal blue!
+ */
+@Composable
+private fun ChampionsKineticGooolLayer(
+    text: String,
+    revealFraction: Float,
+    fromLeft: Boolean,
+    zoomProgress: Float,
+    scale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val textPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            textSkewX = -0.26f
+        }
+    }
+
+    Canvas(modifier = modifier.clipToBounds()) {
+        val w = size.width
+        val h = size.height
+        val clipW = w * revealFraction.coerceIn(0f, 1f)
+        if (clipW <= 0.5f) return@Canvas
+
+        val clipLeft = if (fromLeft) 0f else w - clipW
+        val clipRight = clipLeft + clipW
+
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            native.save()
+            native.clipRect(clipLeft, 0f, clipRight, h)
+
+            // Rich royal-blue broadcast backdrop matching G3 Rows 6-8
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(UclGoalBarOuterBlue, UclGoalBarCenterBlue, UclGoalBarOuterBlue),
+                    startX = 0f,
+                    endX = w,
+                ),
+                topLeft = Offset.Zero,
+                size = size,
+            )
+
+            // Kinetic zoom curve: holds crisp readable "GOOOL" at 1.0x..1.14x, then zooms rapidly into giant slanted bars!
+            val zoomScaleX = 0.96f + zoomProgress * 2.25f
+            val zoomScaleY = 1.00f + zoomProgress * 1.95f
+            val baseFontSizePx = (23f * scale).dp.toPx()
+
+            textPaint.textSize = baseFontSizePx
+            textPaint.textScaleX = 0.78f + zoomProgress * 0.14f
+            textPaint.letterSpacing = 0.04f + zoomProgress * 0.03f
+
+            native.save()
+            native.translate(w / 2f, h / 2f)
+            native.scale(zoomScaleX, zoomScaleY)
+            val baseline = -(textPaint.descent() + textPaint.ascent()) / 2f
+            native.drawText(text, 0f, baseline, textPaint)
+            native.restore()
+
+            native.restore()
+        }
     }
 }
 
@@ -926,7 +963,7 @@ private fun TwoToneKitStripe(
 }
 
 @Composable
-private fun ChevronTeamPanel(
+private fun ChampionsTeamPanel(
     abbreviation: String,
     isLeftSide: Boolean,
     width: Dp,
@@ -941,21 +978,20 @@ private fun ChevronTeamPanel(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val tipDepth = h * 0.32f
+            val curveDepth = h * 0.24f
 
+            // Subtle inward curved arc separating the vibrant royal team zone from the dark-navy center score zone
             val fillPath = Path().apply {
                 if (isLeftSide) {
                     moveTo(0f, 0f)
-                    lineTo(w - tipDepth, 0f)
-                    lineTo(w, h / 2f)
-                    lineTo(w - tipDepth, h)
+                    lineTo(w - curveDepth, 0f)
+                    quadraticTo(w + curveDepth * 0.35f, h / 2f, w - curveDepth, h)
                     lineTo(0f, h)
                     close()
                 } else {
                     moveTo(w, 0f)
-                    lineTo(tipDepth, 0f)
-                    lineTo(0f, h / 2f)
-                    lineTo(tipDepth, h)
+                    lineTo(curveDepth, 0f)
+                    quadraticTo(-curveDepth * 0.35f, h / 2f, curveDepth, h)
                     lineTo(w, h)
                     close()
                 }
@@ -963,41 +999,19 @@ private fun ChevronTeamPanel(
 
             val gradientBrush = if (isLeftSide) {
                 Brush.horizontalGradient(
-                    colors = listOf(UclRoyalEdge, UclRoyalMid, UclNavyFade, UclDeepNavy),
+                    colors = listOf(UclTeamOuterRoyal, UclTeamMidRoyal, UclTeamInnerNavy),
                     startX = 0f,
                     endX = w,
                 )
             } else {
                 Brush.horizontalGradient(
-                    colors = listOf(UclDeepNavy, UclNavyFade, UclRoyalMid, UclRoyalEdge),
+                    colors = listOf(UclTeamInnerNavy, UclTeamMidRoyal, UclTeamOuterRoyal),
                     startX = 0f,
                     endX = w,
                 )
             }
 
             drawPath(path = fillPath, brush = gradientBrush)
-
-            val chevronPath = Path().apply {
-                if (isLeftSide) {
-                    moveTo(w - tipDepth - 1f, 0f)
-                    lineTo(w - 1f, h / 2f)
-                    lineTo(w - tipDepth - 1f, h)
-                } else {
-                    moveTo(tipDepth + 1f, 0f)
-                    lineTo(1f, h / 2f)
-                    lineTo(tipDepth + 1f, h)
-                }
-            }
-            drawPath(
-                path = chevronPath,
-                color = UclChevronGlow.copy(alpha = 0.45f),
-                style = Stroke(width = (3.2f * scale).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-            drawPath(
-                path = chevronPath,
-                color = UclChevronGlow,
-                style = Stroke(width = (1.4f * scale).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
         }
 
         Text(
@@ -1005,88 +1019,76 @@ private fun ChevronTeamPanel(
             color = Color.White,
             style = TextStyle(
                 fontFamily = StudioSansFont,
-                fontWeight = FontWeight.Normal,
-                fontSize = (17f * scale).sp,
-                letterSpacing = (0.8f * scale).sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = (16.5f * scale).sp,
+                letterSpacing = (0.7f * scale).sp,
             ),
             maxLines = 1,
             modifier = Modifier.padding(
-                start = if (isLeftSide) (4f * scale).dp else (12f * scale).dp,
-                end = if (isLeftSide) (12f * scale).dp else (4f * scale).dp,
+                start = if (isLeftSide) (4f * scale).dp else (10f * scale).dp,
+                end = if (isLeftSide) (10f * scale).dp else (4f * scale).dp,
             ),
         )
     }
 }
 
+/**
+ * Exact vertical slot-machine score digit matching G3 Row 9 Col 1 -> Col 2 -> Col 3:
+ * When a team scores, its previous digit rolls cleanly downward out of the bar while
+ * the new score rolls in from above.
+ */
 @Composable
-private fun FallbackTeamEmblemShield(
-    abbr: String,
-    accentColor: Color,
+private fun SlotRollScoreDigit(
+    currentScore: Int,
+    rollingFrom: Int?,
+    rollProgress: Float,
     scale: Float,
 ) {
+    val digitStyle = TextStyle(
+        fontFamily = StudioSansFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = (18.5f * scale).sp,
+        fontFeatureSettings = "tnum",
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size((26f * scale).dp)
-            .clip(
-                RoundedCornerShape(
-                    topStart = (4f * scale).dp,
-                    topEnd = (4f * scale).dp,
-                    bottomStart = (12f * scale).dp,
-                    bottomEnd = (12f * scale).dp,
-                ),
-            )
-            .background(accentColor),
+            .width((22f * scale).dp)
+            .fillMaxHeight()
+            .clipToBounds(),
     ) {
-        Text(
-            text = abbr.take(3).uppercase(),
-            color = Color.White,
-            style = TextStyle(
-                fontFamily = StudioSansFont,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = (9f * scale).sp,
-            ),
-            maxLines = 1,
-        )
+        if (rollingFrom != null) {
+            val p = rollProgress.coerceIn(0f, 1f)
+            val travelPx = with(LocalDensity.current) { (30f * scale).dp.toPx() }
+            // Previous digit rolling downward & fading out
+            Text(
+                text = rollingFrom.toString(),
+                color = Color.White,
+                style = digitStyle,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    translationY = p * travelPx
+                    alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
+                },
+            )
+            // New score digit rolling in cleanly from above
+            Text(
+                text = currentScore.toString(),
+                color = Color.White,
+                style = digitStyle,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    translationY = -(1f - p) * travelPx
+                    alpha = (p * 1.35f).coerceIn(0f, 1f)
+                },
+            )
+        } else {
+            Text(
+                text = currentScore.toString(),
+                color = Color.White,
+                style = digitStyle,
+                maxLines = 1,
+            )
+        }
     }
-}
-
-@Composable
-private fun AnimatedScoreDigit(score: Int, scale: Float) {
-    AnimatedContent(
-        targetState = score,
-        transitionSpec = {
-            (slideInVertically { -it / 2 } + fadeIn(tween(150))) togetherWith
-                (slideOutVertically { it / 2 } + fadeOut(tween(120)))
-        },
-        label = "ucl_score_digit",
-    ) { value ->
-        Text(
-            text = value.toString(),
-            color = Color.White,
-            style = TextStyle(
-                fontFamily = StudioSansFont,
-                fontWeight = FontWeight.Normal,
-                fontSize = (20f * scale).sp,
-                fontFeatureSettings = "tnum",
-            ),
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun TransparentChannelWatermark(
-    logoUri: String,
-    sizeDp: Float,
-    modifier: Modifier = Modifier,
-) {
-    AsyncImage(
-        model = logoUri,
-        contentDescription = stringResource(R.string.label_watermark),
-        contentScale = ContentScale.Fit,
-        modifier = modifier
-            .size(sizeDp.coerceIn(24f, 96f).dp)
-            .alpha(0.94f),
-    )
 }

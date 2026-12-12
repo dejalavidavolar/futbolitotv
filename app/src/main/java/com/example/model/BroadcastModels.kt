@@ -51,6 +51,13 @@ data class GoalAudioClip(
     val fileUri: String,
 )
 
+enum class GraphicsPack(
+    val id: String,
+    val displayName: String,
+) {
+    CHAMPIONS(id = "champions", displayName = "Champions"),
+}
+
 data class GoalBanner(
     val id: Long,
     val isHome: Boolean,
@@ -60,6 +67,8 @@ data class GoalBanner(
     val scoreLine: String,
     val accentColorArgb: Long,
     val secondaryColorArgb: Long = 0xFFF8FAFCL,
+    val previousScore: Int = 0,
+    val newScore: Int = 1,
 )
 
 data class MatchIntroBanner(
@@ -78,7 +87,7 @@ sealed interface ReplayPlaybackState {
 
 data class ReplayTransitionEvent(
     val id: Long,
-    val durationMs: Long = 960L,
+    val durationMs: Long = 820L,
 )
 
 data class TeamInfo(
@@ -118,13 +127,9 @@ data class MatchState(
 }
 
 data class OverlayConfig(
+    val graphicsPack: GraphicsPack = GraphicsPack.CHAMPIONS,
     val showScoreboard: Boolean = true,
     val scoreboardScale: Float = 0.70f,
-    val showWatermark: Boolean = true,
-    val watermarkLogoUri: String? = null,
-    val watermarkSizeDp: Float = 46f,
-    val watermarkOffsetX: Float = 1.0f,
-    val watermarkOffsetY: Float = 0.0f,
     val goalAudioEnabled: Boolean = true,
     val goalAudioClips: List<GoalAudioClip> = emptyList(),
     val goalReplayEnabled: Boolean = true,

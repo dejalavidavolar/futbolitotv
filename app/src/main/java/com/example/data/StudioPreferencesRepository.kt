@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.GoalAudioClip
+import com.example.model.GraphicsPack
 import com.example.model.MatchState
 import com.example.model.OverlayConfig
 import com.example.model.StreamSettings
@@ -44,13 +45,9 @@ class StudioPreferencesRepository(private val context: Context) {
         val AWAY_LOGO = stringPreferencesKey("away_logo")
         val STADIUM_NAME = stringPreferencesKey("stadium_name")
 
+        val GRAPHICS_PACK = stringPreferencesKey("graphics_pack")
         val SHOW_SCOREBOARD = booleanPreferencesKey("show_scoreboard")
         val SCOREBOARD_SCALE = floatPreferencesKey("scoreboard_scale")
-        val SHOW_WATERMARK = booleanPreferencesKey("show_watermark")
-        val WATERMARK_LOGO = stringPreferencesKey("watermark_logo")
-        val WATERMARK_SIZE_DP = floatPreferencesKey("watermark_size_dp")
-        val WATERMARK_OFFSET_X = floatPreferencesKey("watermark_offset_x")
-        val WATERMARK_OFFSET_Y = floatPreferencesKey("watermark_offset_y")
         val GOAL_AUDIO_ENABLED = booleanPreferencesKey("goal_audio_enabled")
         val GOAL_AUDIO_CLIPS_JSON = stringPreferencesKey("goal_audio_clips_json")
         val GOAL_REPLAY_ENABLED = booleanPreferencesKey("goal_replay_enabled")
@@ -66,7 +63,6 @@ class StudioPreferencesRepository(private val context: Context) {
     val configFlow: Flow<PersistedStudioConfig> = context.studioDataStore.data.map { prefs ->
         val homeLogo = sanitizePersistedMediaUri(prefs[Keys.HOME_LOGO])
         val awayLogo = sanitizePersistedMediaUri(prefs[Keys.AWAY_LOGO])
-        val watermarkLogo = sanitizePersistedMediaUri(prefs[Keys.WATERMARK_LOGO])
         val audioClips = deserializeGoalAudioClips(prefs[Keys.GOAL_AUDIO_CLIPS_JSON])
 
         val home = TeamInfo(
@@ -88,6 +84,10 @@ class StudioPreferencesRepository(private val context: Context) {
             runCatching { VideoProfile.valueOf(it) }.getOrNull()
         } ?: VideoProfile.HD_720_30
 
+        val pack = prefs[Keys.GRAPHICS_PACK]?.let {
+            runCatching { GraphicsPack.valueOf(it) }.getOrNull()
+        } ?: GraphicsPack.CHAMPIONS
+
         PersistedStudioConfig(
             matchDefaults = MatchState(
                 home = home,
@@ -95,13 +95,9 @@ class StudioPreferencesRepository(private val context: Context) {
                 stadiumName = prefs[Keys.STADIUM_NAME] ?: "Estadio Sueños",
             ),
             overlay = OverlayConfig(
+                graphicsPack = pack,
                 showScoreboard = prefs[Keys.SHOW_SCOREBOARD] ?: true,
                 scoreboardScale = (prefs[Keys.SCOREBOARD_SCALE] ?: 0.70f).coerceIn(0.50f, 1.50f),
-                showWatermark = prefs[Keys.SHOW_WATERMARK] ?: true,
-                watermarkLogoUri = watermarkLogo,
-                watermarkSizeDp = (prefs[Keys.WATERMARK_SIZE_DP] ?: 46f).coerceIn(24f, 96f),
-                watermarkOffsetX = (prefs[Keys.WATERMARK_OFFSET_X] ?: 1.0f).coerceIn(0f, 1f),
-                watermarkOffsetY = (prefs[Keys.WATERMARK_OFFSET_Y] ?: 0.0f).coerceIn(0f, 1f),
                 goalAudioEnabled = prefs[Keys.GOAL_AUDIO_ENABLED] ?: true,
                 goalAudioClips = audioClips,
                 goalReplayEnabled = prefs[Keys.GOAL_REPLAY_ENABLED] ?: true,
@@ -170,13 +166,9 @@ class StudioPreferencesRepository(private val context: Context) {
 
     suspend fun saveOverlayConfig(overlay: OverlayConfig) {
         context.studioDataStore.edit { prefs ->
+            prefs[Keys.GRAPHICS_PACK] = overlay.graphicsPack.name
             prefs[Keys.SHOW_SCOREBOARD] = overlay.showScoreboard
             prefs[Keys.SCOREBOARD_SCALE] = overlay.scoreboardScale
-            prefs[Keys.SHOW_WATERMARK] = overlay.showWatermark
-            prefs[Keys.WATERMARK_LOGO] = overlay.watermarkLogoUri.orEmpty()
-            prefs[Keys.WATERMARK_SIZE_DP] = overlay.watermarkSizeDp
-            prefs[Keys.WATERMARK_OFFSET_X] = overlay.watermarkOffsetX
-            prefs[Keys.WATERMARK_OFFSET_Y] = overlay.watermarkOffsetY
             prefs[Keys.GOAL_AUDIO_ENABLED] = overlay.goalAudioEnabled
             prefs[Keys.GOAL_AUDIO_CLIPS_JSON] = serializeGoalAudioClips(overlay.goalAudioClips)
             prefs[Keys.GOAL_REPLAY_ENABLED] = overlay.goalReplayEnabled

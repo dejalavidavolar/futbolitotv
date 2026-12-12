@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.GoalAudioClip
+import com.example.model.GraphicsPack
 import com.example.model.SetupTab
 import com.example.model.StreamConnectionState
 import com.example.model.StreamSettings
@@ -103,14 +104,13 @@ import kotlin.math.roundToInt
 private enum class ImagePickTarget {
     HOME_LOGO,
     AWAY_LOGO,
-    WATERMARK_LOGO,
 }
 
 /**
  * Clean 4-tab unified Setup Sheet:
  * 1. Partido (Rival with 2 colors + Stadium + Reiniciar partido)
- * 2. Gráficos (Champions scoreboard + Movable watermark + Auto goal replay + Random goal audios)
- * 3. YouTube (Direct RTMP + Upload Speed Test with Recommended Mode + 4 Video Profiles + Local Video Saving)
+ * 2. Gráficos (Graphics Packs selector starting with "Champions" + Scoreboard size + Auto goal replay + Random goal audios)
+ * 3. YouTube (Direct RTMP + Upload Speed Test with Recommended Mode + 4 Video Profiles + Local Video Backup)
  * 4. Mi equipo (Persistent Home team with 2 colors + Emblem)
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,13 +131,9 @@ fun SetupModalSheet(
     onPickTeamLogo: (isHome: Boolean, sourceUri: Uri) -> Unit,
     onUpdateStadiumName: (String) -> Unit,
     onResetMatch: () -> Unit,
+    onSelectGraphicsPack: (GraphicsPack) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
     onUpdateScoreboardScale: (Float) -> Unit,
-    onToggleWatermark: (Boolean) -> Unit,
-    onUpdateWatermarkSize: (Float) -> Unit,
-    onUpdateWatermarkOffset: (Float, Float) -> Unit,
-    onPickWatermarkLogo: (sourceUri: Uri) -> Unit,
-    onClearWatermarkLogo: () -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
@@ -163,7 +159,6 @@ fun SetupModalSheet(
             when (pickTarget) {
                 ImagePickTarget.HOME_LOGO -> onPickTeamLogo(true, uri)
                 ImagePickTarget.AWAY_LOGO -> onPickTeamLogo(false, uri)
-                ImagePickTarget.WATERMARK_LOGO -> onPickWatermarkLogo(uri)
                 null -> Unit
             }
         }
@@ -285,13 +280,9 @@ fun SetupModalSheet(
                     )
                     SetupTab.GRAPHICS -> GraphicsSetupTab(
                         state = state,
+                        onSelectGraphicsPack = onSelectGraphicsPack,
                         onToggleShowScoreboard = onToggleShowScoreboard,
                         onUpdateScoreboardScale = onUpdateScoreboardScale,
-                        onToggleWatermark = onToggleWatermark,
-                        onUpdateWatermarkSize = onUpdateWatermarkSize,
-                        onUpdateWatermarkOffset = onUpdateWatermarkOffset,
-                        onPickWatermarkLogo = { launchPhotoPicker(ImagePickTarget.WATERMARK_LOGO) },
-                        onClearWatermarkLogo = onClearWatermarkLogo,
                         onToggleGoalReplayEnabled = onToggleGoalReplayEnabled,
                         onSelectGoalReplayDuration = onSelectGoalReplayDuration,
                         onToggleGoalAudioEnabled = onToggleGoalAudioEnabled,
@@ -556,13 +547,9 @@ private fun TeamEditorCard(
 @Composable
 private fun GraphicsSetupTab(
     state: StudioUiState,
+    onSelectGraphicsPack: (GraphicsPack) -> Unit,
     onToggleShowScoreboard: (Boolean) -> Unit,
     onUpdateScoreboardScale: (Float) -> Unit,
-    onToggleWatermark: (Boolean) -> Unit,
-    onUpdateWatermarkSize: (Float) -> Unit,
-    onUpdateWatermarkOffset: (Float, Float) -> Unit,
-    onPickWatermarkLogo: () -> Unit,
-    onClearWatermarkLogo: () -> Unit,
     onToggleGoalReplayEnabled: (Boolean) -> Unit,
     onSelectGoalReplayDuration: (Int) -> Unit,
     onToggleGoalAudioEnabled: (Boolean) -> Unit,
@@ -570,28 +557,108 @@ private fun GraphicsSetupTab(
     onTogglePreviewGoalAudio: (GoalAudioClip) -> Unit,
     onRemoveGoalAudioClip: (String) -> Unit,
 ) {
-    // Live scaled preview of the Champions League scoreboard
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF020056),
-        border = BorderStroke(1.dp, SlateOutline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 20.dp, horizontal = 14.dp),
-        ) {
-            ChampionsScoreboardGraphic(
-                match = state.match,
-                scale = state.overlay.scoreboardScale,
-            )
+    // 1. Graphics Packs Selector ("Packs de gráficos")
+    SectionTitle(stringResource(R.string.section_graphics_packs))
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        GraphicsPack.entries.forEach { pack ->
+            val selected = state.overlay.graphicsPack == pack
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianContainer,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) PitchEmerald else SlateOutline.copy(alpha = 0.7f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelectGraphicsPack(pack) }
+                    .testTag("graphics_pack_${pack.id}"),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Live broadcast preview stage showing scoreboard + top-right ESPN logo together
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF040836))
+                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            ChampionsScoreboardGraphic(
+                                match = state.match,
+                                scale = state.overlay.scoreboardScale.coerceAtMost(0.85f),
+                            )
+                            Spacer(modifier = Modifier.width(18.dp))
+                            EspnBroadcastWatermark(height = 15.dp)
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when (pack) {
+                                    GraphicsPack.CHAMPIONS -> stringResource(R.string.pack_champions_name)
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = when (pack) {
+                                    GraphicsPack.CHAMPIONS -> stringResource(R.string.pack_champions_desc)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SoftSilver,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        if (selected) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = PitchEmerald.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.7f)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = PitchEmerald,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.badge_pack_active),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PitchEmerald,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    // Scoreboard toggle + size slider
+    // 2. Scoreboard visibility & scale slider
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianContainer,
@@ -634,161 +701,6 @@ private fun GraphicsSetupTab(
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("scoreboard_size_slider"),
                 )
-            }
-        }
-    }
-
-    HorizontalDivider(color = SlateOutline.copy(alpha = 0.5f))
-    SectionTitle(stringResource(R.string.section_overlays))
-
-    // Transparent Icon-Only Channel Watermark + size & position sliders
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianContainer,
-        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-            ToggleRow(
-                title = stringResource(R.string.label_watermark),
-                checked = state.overlay.showWatermark,
-                onCheckedChange = onToggleWatermark,
-            )
-            if (state.overlay.showWatermark) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (!state.overlay.watermarkLogoUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = state.overlay.watermarkLogoUri,
-                            contentDescription = stringResource(R.string.label_watermark),
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(state.overlay.watermarkSizeDp.coerceIn(28f, 64f).dp),
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onPickWatermarkLogo,
-                        border = BorderStroke(1.dp, SlateOutline),
-                        modifier = Modifier.height(42.dp).testTag("pick_watermark_icon_button"),
-                    ) {
-                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (state.overlay.watermarkLogoUri == null) {
-                                stringResource(R.string.action_pick_watermark_icon)
-                            } else {
-                                stringResource(R.string.action_change_watermark_icon)
-                            },
-                        )
-                    }
-                    if (state.overlay.watermarkLogoUri != null) {
-                        OutlinedButton(
-                            onClick = onClearWatermarkLogo,
-                            border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.4f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCrimson),
-                            modifier = Modifier.height(42.dp),
-                        ) {
-                            Text(stringResource(R.string.action_remove_logo))
-                        }
-                    }
-                }
-
-                // Watermark icon size slider
-                val iconPct = ((state.overlay.watermarkSizeDp / 46f) * 100f).roundToInt()
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.label_watermark_size),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SoftSilver,
-                        )
-                        Text(
-                            text = "$iconPct%",
-                            fontFamily = TelemetryMonoFont,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PitchEmerald,
-                        )
-                    }
-                    Slider(
-                        value = state.overlay.watermarkSizeDp,
-                        onValueChange = onUpdateWatermarkSize,
-                        valueRange = 24f..96f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = PitchEmerald,
-                            activeTrackColor = PitchEmerald,
-                            inactiveTrackColor = SlateOutline,
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("watermark_size_slider"),
-                    )
-                }
-
-                // Watermark horizontal (X) & vertical (Y) position sliders
-                val posXPct = (state.overlay.watermarkOffsetX * 100f).roundToInt()
-                val posYPct = (state.overlay.watermarkOffsetY * 100f).roundToInt()
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.label_watermark_pos_x),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SoftSilver,
-                        )
-                        Text(
-                            text = "$posXPct%",
-                            fontFamily = TelemetryMonoFont,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PitchEmerald,
-                        )
-                    }
-                    Slider(
-                        value = state.overlay.watermarkOffsetX,
-                        onValueChange = { x -> onUpdateWatermarkOffset(x, state.overlay.watermarkOffsetY) },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = PitchEmerald,
-                            activeTrackColor = PitchEmerald,
-                            inactiveTrackColor = SlateOutline,
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("watermark_pos_x_slider"),
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.label_watermark_pos_y),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SoftSilver,
-                        )
-                        Text(
-                            text = "$posYPct%",
-                            fontFamily = TelemetryMonoFont,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PitchEmerald,
-                        )
-                    }
-                    Slider(
-                        value = state.overlay.watermarkOffsetY,
-                        onValueChange = { y -> onUpdateWatermarkOffset(state.overlay.watermarkOffsetX, y) },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = PitchEmerald,
-                            activeTrackColor = PitchEmerald,
-                            inactiveTrackColor = SlateOutline,
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("watermark_pos_y_slider"),
-                    )
-                }
             }
         }
     }

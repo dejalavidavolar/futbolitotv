@@ -13,6 +13,7 @@ import com.example.data.StudioPreferencesRepository
 import com.example.model.ConnectionTestState
 import com.example.model.GoalAudioClip
 import com.example.model.GoalBanner
+import com.example.model.GraphicsPack
 import com.example.model.MatchIntroBanner
 import com.example.model.OverlayConfig
 import com.example.model.ReplayPlaybackState
@@ -323,9 +324,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun adjustScore(isHome: Boolean, delta: Int) {
         registerHudInteraction()
         var scoreIncreased = false
+        var previousScore = 0
+        var updatedScore = 0
         _uiState.update { state ->
             val target = if (isHome) state.match.home else state.match.away
+            previousScore = target.score
             val newScore = (target.score + delta).coerceIn(0, 99)
+            updatedScore = newScore
             scoreIncreased = newScore > target.score
             val updatedMatch = if (isHome) {
                 state.match.copy(home = target.copy(score = newScore))
@@ -346,7 +351,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 scoreLine = "${match.home.abbreviation} ${match.home.score} - ${match.away.score} ${match.away.abbreviation}",
                 accentColorArgb = scorer.colorArgb,
                 secondaryColorArgb = scorer.secondaryColorArgb,
-                durationMs = if (isHome) 6_650L else 5_200L,
+                previousScore = previousScore,
+                newScore = updatedScore,
+                durationMs = 2_450L,
             )
 
             // Play a random configured goal audio clip for either team
@@ -355,7 +362,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 goalAudioPlayer.playRandom(overlay.goalAudioClips)
             }
 
-            // Launch automatic 10-15s instant goal replay preceded by official Champions League transition wipe
+            // Launch automatic 10-15s instant goal replay preceded by exact Champions League transition wipe
             if (overlay.goalReplayEnabled && !match.isReplayActive) {
                 scheduleInstantGoalReplay(overlay.goalReplayDurationSec)
             }
@@ -379,14 +386,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } ?: return@launch
 
-            // Let viewers enjoy the initial goal celebration on the scoreboard (~1.8s), then fire Champions League Wipe!
-            delay(1_800L)
+            // Let viewers watch the exact scoreboard GOOOL + score roll finish (~1.6s), then fire Champions Starball wipe!
+            delay(1_600L)
 
             val replayId = ++replayIdCounter
-            triggerReplayTransitionWipe(durationMs = 960L)
+            triggerReplayTransitionWipe(durationMs = 820L)
 
-            // Cut seamlessly from Live -> Replay right when the transition covers 100% of the screen
-            delay(440L)
+            // Cut seamlessly from Live -> Replay right as the translucent blue starball arm crosses the frame
+            delay(410L)
 
             val (mp4File, clipDurationMs) = preparedMp4
             activeReplayTempFile?.let { runCatching { it.delete() } }
@@ -428,9 +435,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         replayOrchestrationJob?.cancel()
         replayOrchestrationJob = viewModelScope.launch {
-            // Official Champions League exit wipe returning cleanly to live real-time feed
-            triggerReplayTransitionWipe(durationMs = 820L)
-            delay(380L)
+            // Exact Champions League exit wipe returning cleanly to live real-time feed
+            triggerReplayTransitionWipe(durationMs = 780L)
+            delay(390L)
 
             broadcastEngine.stopLiveStreamReplay()
             previewReplayRecorder.setPaused(false)
@@ -487,6 +494,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         scoreLine: String,
         accentColorArgb: Long,
         secondaryColorArgb: Long,
+        previousScore: Int,
+        newScore: Int,
         durationMs: Long,
     ) {
         val banner = GoalBanner(
@@ -498,6 +507,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             scoreLine = scoreLine,
             accentColorArgb = accentColorArgb,
             secondaryColorArgb = secondaryColorArgb,
+            previousScore = previousScore,
+            newScore = newScore,
         )
         _uiState.update { it.copy(match = it.match.copy(activeGoalBanner = banner)) }
         pushOverlayToEncoder()
@@ -639,33 +650,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun persistPickedWatermarkLogo(sourceUri: Uri) {
-        viewModelScope.launch {
-            val persistedUri = LocalMediaStorage.persistPickedImage(appContext, sourceUri, "watermark_logo") ?: return@launch
-            _uiState.update { state ->
-                state.copy(overlay = state.overlay.copy(watermarkLogoUri = persistedUri, showWatermark = true))
-            }
-            repository.saveOverlayConfig(_uiState.value.overlay)
-            pushOverlayToEncoder()
-        }
-    }
-
-    fun clearWatermarkLogo() {
-        _uiState.update { state ->
-            state.copy(overlay = state.overlay.copy(watermarkLogoUri = null))
-        }
-        viewModelScope.launch {
-            LocalMediaStorage.deleteSlotImages(appContext, "watermark_logo")
-            repository.saveOverlayConfig(_uiState.value.overlay)
-        }
-        pushOverlayToEncoder()
-    }
-
-    fun updateWatermarkOffset(offsetX: Float, offsetY: Float) = updateOverlay {
-        it.copy(
-            watermarkOffsetX = offsetX.coerceIn(0f, 1f),
-            watermarkOffsetY = offsetY.coerceIn(0f, 1f),
-        )
+    fun selectGraphicsPack(pack: GraphicsPack) = updateOverlay {
+        it.copy(graphicsPack = pack)
     }
 
     fun toggleGoalReplayEnabled(enabled: Boolean) {
@@ -735,10 +721,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateScoreboardScale(scale: Float) = updateOverlay {
         it.copy(scoreboardScale = scale.coerceIn(0.50f, 1.50f))
-    }
-
-    fun updateWatermarkSize(sizeDp: Float) = updateOverlay {
-        it.copy(watermarkSizeDp = sizeDp.coerceIn(24f, 96f))
     }
 
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {
