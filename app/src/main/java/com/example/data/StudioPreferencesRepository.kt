@@ -30,6 +30,7 @@ data class PersistedStudioConfig(
     val overlay: OverlayConfig,
     val streamSettings: StreamSettings,
     val seededDefaultAudioIds: Set<String> = emptySet(),
+    val defaultHomeEmblemSeeded: Boolean = false,
 )
 
 class StudioPreferencesRepository(private val context: Context) {
@@ -40,6 +41,7 @@ class StudioPreferencesRepository(private val context: Context) {
         val HOME_COLOR = longPreferencesKey("home_color")
         val HOME_SECONDARY_COLOR = longPreferencesKey("home_secondary_color")
         val HOME_LOGO = stringPreferencesKey("home_logo")
+        val DEFAULT_HOME_EMBLEM_SEEDED = booleanPreferencesKey("default_home_emblem_seeded")
         val AWAY_NAME = stringPreferencesKey("away_name")
         val AWAY_ABBR = stringPreferencesKey("away_abbr")
         val AWAY_COLOR = longPreferencesKey("away_color")
@@ -68,8 +70,8 @@ class StudioPreferencesRepository(private val context: Context) {
         val audioClips = deserializeGoalAudioClips(prefs[Keys.GOAL_AUDIO_CLIPS_JSON])
 
         val home = TeamInfo(
-            name = prefs[Keys.HOME_NAME] ?: "Mi Equipo",
-            abbreviation = prefs[Keys.HOME_ABBR] ?: "LOC",
+            name = prefs[Keys.HOME_NAME] ?: "Sueños de Niñez FC",
+            abbreviation = prefs[Keys.HOME_ABBR] ?: "SDN",
             colorArgb = prefs[Keys.HOME_COLOR] ?: 0xFF00E676L,
             secondaryColorArgb = prefs[Keys.HOME_SECONDARY_COLOR] ?: 0xFFF8FAFCL,
             logoUri = homeLogo,
@@ -112,6 +114,7 @@ class StudioPreferencesRepository(private val context: Context) {
                 saveRecordingToDevice = prefs[Keys.SAVE_RECORDING_TO_DEVICE] ?: true,
             ),
             seededDefaultAudioIds = prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS].orEmpty(),
+            defaultHomeEmblemSeeded = prefs[Keys.DEFAULT_HOME_EMBLEM_SEEDED] ?: false,
         )
     }
 
@@ -192,6 +195,12 @@ class StudioPreferencesRepository(private val context: Context) {
         context.studioDataStore.edit { prefs ->
             val current = prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS].orEmpty()
             prefs[Keys.SEEDED_DEFAULT_AUDIO_IDS] = current + ids
+        }
+    }
+
+    suspend fun markDefaultHomeEmblemSeeded() {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_HOME_EMBLEM_SEEDED] = true
         }
     }
 }

@@ -80,7 +80,37 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val saved = repository.configFlow.first()
+            var hydratedMatch = saved.matchDefaults
             var hydratedOverlay = saved.overlay
+
+            if (!saved.defaultHomeEmblemSeeded) {
+                var home = hydratedMatch.home
+                var matchChanged = false
+                if (home.name == "Mi Equipo") {
+                    home = home.copy(name = "Sueños de Niñez FC")
+                    matchChanged = true
+                }
+                if (home.abbreviation == "LOC") {
+                    home = home.copy(abbreviation = "SDN")
+                    matchChanged = true
+                }
+                if (home.logoUri.isNullOrBlank()) {
+                    val seededLogoUri = LocalMediaStorage.persistBundledImage(
+                        context = appContext,
+                        resId = R.raw.emblem_suenos_fc,
+                        slotKey = "home_logo",
+                    )
+                    if (seededLogoUri != null) {
+                        home = home.copy(logoUri = seededLogoUri)
+                        matchChanged = true
+                    }
+                }
+                if (matchChanged) {
+                    hydratedMatch = hydratedMatch.copy(home = home)
+                    repository.saveMatchConfig(hydratedMatch)
+                }
+                repository.markDefaultHomeEmblemSeeded()
+            }
 
             val unseededDefaults = DEFAULT_GOAL_AUDIOS.filter { it.id !in saved.seededDefaultAudioIds }
             if (unseededDefaults.isNotEmpty()) {
@@ -111,9 +141,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { current ->
                 current.copy(
                     match = current.match.copy(
-                        home = saved.matchDefaults.home,
-                        away = saved.matchDefaults.away,
-                        stadiumName = saved.matchDefaults.stadiumName,
+                        home = hydratedMatch.home,
+                        away = hydratedMatch.away,
+                        stadiumName = hydratedMatch.stadiumName,
                     ),
                     overlay = hydratedOverlay,
                     streamSettings = saved.streamSettings,

@@ -89,6 +89,33 @@ object LocalMediaStorage {
     }
 
     /**
+     * Extracts a bundled res/raw PNG image into private app storage under [slotKey]
+     * so it behaves identically to a user-picked emblem (editable, replaceable, and removable).
+     */
+    suspend fun persistBundledImage(
+        context: Context,
+        @RawRes resId: Int,
+        slotKey: String,
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, MEDIA_DIR).apply { if (!exists()) mkdirs() }
+            val outFile = File(dir, "${slotKey}_default.png")
+            if (!outFile.exists() || outFile.length() == 0L) {
+                context.resources.openRawResource(resId).use { src ->
+                    FileOutputStream(outFile).use { dst ->
+                        src.copyTo(dst, bufferSize = 16 * 1024)
+                    }
+                }
+            }
+            if (!outFile.exists() || outFile.length() == 0L) {
+                outFile.delete()
+                return@runCatching null
+            }
+            Uri.fromFile(outFile).toString()
+        }.getOrNull()
+    }
+
+    /**
      * Copies a SAF-picked audio file into private app storage so it plays reliably across restarts.
      */
     suspend fun persistPickedAudio(

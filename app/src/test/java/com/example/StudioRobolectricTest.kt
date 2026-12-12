@@ -140,6 +140,24 @@ class StudioRobolectricTest {
         assertTrue("Extracted MP3 must be > 100 KB", (resolvedFile?.length() ?: 0L) > 100_000L)
     }
 
+    @Test
+    fun defaultHomeTeam_suenosDeNinezFcNameAbbrAndEmblemAreBundled() = runBlocking {
+        val defaultMatch = com.example.model.MatchState()
+        assertEquals("Sueños de Niñez FC", defaultMatch.home.name)
+        assertEquals("SDN", defaultMatch.home.abbreviation)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val logoUri = LocalMediaStorage.persistBundledImage(
+            context = app,
+            resId = R.raw.emblem_suenos_fc,
+            slotKey = "home_logo",
+        )
+        assertNotNull("Bundled home emblem must extract cleanly", logoUri)
+        val resolvedFile = LocalMediaStorage.resolveExistingFile(logoUri)
+        assertNotNull("Extracted emblem PNG must exist on disk", resolvedFile)
+        assertTrue("Extracted emblem PNG must be > 20 KB", (resolvedFile?.length() ?: 0L) > 20_000L)
+    }
+
     // --- 3. Compose UI Verification (Clean YouTube Tab, Goal Audio Volume Slider, Fullscreen Text Editor) ---
 
     @Test

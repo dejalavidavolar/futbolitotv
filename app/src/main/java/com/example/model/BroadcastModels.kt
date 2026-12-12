@@ -106,8 +106,8 @@ data class TeamInfo(
 
 data class MatchState(
     val home: TeamInfo = TeamInfo(
-        name = "Mi Equipo",
-        abbreviation = "LOC",
+        name = "Sueños de Niñez FC",
+        abbreviation = "SDN",
         colorArgb = 0xFF00E676L,
         secondaryColorArgb = 0xFFF8FAFCL,
     ),
