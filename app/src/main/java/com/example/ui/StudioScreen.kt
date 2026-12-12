@@ -237,19 +237,21 @@ fun StudioScreen(
                 }
             }
 
-            // Layer 3: Ultra-minimalist tap-to-reveal HUD
-            MinimalistHudLayer(
-                state = state,
-                onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
-                onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
-                onSelectZoom = { viewModel.setZoomRatio(it) },
-                onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
-                onToggleClock = { viewModel.toggleMatchClock() },
-                onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
-                onDismissError = { viewModel.dismissStreamError() },
-                onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
-                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-            )
+            // Layer 3: Ultra-minimalist tap-to-reveal HUD (skipped while Setup Sheet is open to reduce overdraw)
+            if (state.setupSheetTab == null) {
+                MinimalistHudLayer(
+                    state = state,
+                    onToggleEcoScreen = { viewModel.setEcoScreenActive(true) },
+                    onOpenSettings = { tab -> viewModel.openSetupSheet(tab) },
+                    onSelectZoom = { viewModel.setZoomRatio(it) },
+                    onAdjustScore = { isHome, delta -> viewModel.adjustScore(isHome, delta) },
+                    onToggleClock = { viewModel.toggleMatchClock() },
+                    onToggleBroadcast = { requireCameraAndAudio { viewModel.toggleBroadcast() } },
+                    onDismissError = { viewModel.dismissStreamError() },
+                    onDismissSavedNotice = { viewModel.dismissSavedRecordingNotice() },
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+                )
+            }
         }
 
         // Layer 4: AMOLED Eco Screen Black-Out (1-tap anywhere to exit)
@@ -261,11 +263,18 @@ fun StudioScreen(
         }
     }
 
-    // Unified 4-Tab Setup Modal Sheet
+    // Unified 4-Tab Setup Modal Sheet (receives granular state so clock ticks never cause menu jank)
     state.setupSheetTab?.let { activeTab ->
         SetupModalSheet(
             activeTab = activeTab,
-            state = state,
+            homeTeam = state.match.home,
+            awayTeam = state.match.away,
+            stadiumName = state.match.stadiumName,
+            overlay = state.overlay,
+            streamSettings = state.streamSettings,
+            connectionState = state.connectionState,
+            connectionTest = state.connectionTest,
+            playingPreviewAudioId = state.playingPreviewAudioId,
             onSelectTab = { viewModel.openSetupSheet(it) },
             onDismiss = { viewModel.closeSetupSheet() },
             onUpdateTeam = { isHome, name, abbr, color, secondaryColor, clearLogo ->
@@ -282,7 +291,6 @@ fun StudioScreen(
             onAddGoalAudioClips = { uris -> viewModel.addGoalAudioClips(uris) },
             onTogglePreviewGoalAudio = { clip -> viewModel.togglePreviewGoalAudio(clip) },
             onRemoveGoalAudioClip = { clipId -> viewModel.removeGoalAudioClip(clipId) },
-            onSyncYoutubeCredentials = { url, key -> viewModel.applySyncedYoutubeCredentials(url, key) },
             onUpdateRtmpUrl = { url -> viewModel.updateStreamSettings { it.copy(rtmpUrl = url) } },
             onUpdateStreamKey = { key -> viewModel.updateStreamSettings { it.copy(streamKey = key) } },
             onRunConnectionTest = { viewModel.runConnectionSpeedTest() },

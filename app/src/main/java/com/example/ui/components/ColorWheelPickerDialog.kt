@@ -1,140 +1,91 @@
 package com.example.ui.components
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
-import com.example.ui.theme.JerseySwatches
-import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.ObsidianContainer
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PitchEmerald
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SoftSilver
-import com.example.ui.theme.TelemetryMonoFont
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
 
 /**
- * Compact clickable color tile displaying the active custom color swatch + hex value.
- * Opens the interactive HSV Color Wheel Picker dialog on tap.
+ * Curated comprehensive football jersey & broadcast color spectrum arranged in paired columns
+ * (vivid/primary on top, deeper/alternate shade on bottom) for effortless horizontal scrolling.
  */
-@Composable
-fun ColorPickerTileButton(
-    label: String,
-    colorArgb: Long,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val color = Color(colorArgb)
-    val hexText = remember(colorArgb) {
-        "#%06X".format(colorArgb.toInt() and 0xFFFFFF)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = ObsidianBlack,
-        border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.8f)),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() },
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(color)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SoftSilver,
-                    maxLines = 1,
-                )
-                Text(
-                    text = hexText,
-                    fontFamily = TelemetryMonoFont,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Icon(
-                imageVector = Icons.Filled.ColorLens,
-                contentDescription = label,
-                tint = PitchEmerald,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
+private val BroadcastColorColumns: List<Pair<Long, Long>> = listOf(
+    // Neutrals
+    0xFFFFFFFFL to 0xFFD4DCE6L, // Blanco puro / Plata
+    0xFF64748BL to 0xFF111418L, // Gris acero / Negro
+    // Reds & Burgundies
+    0xFFEF4444L to 0xFFDC2626L, // Rojo vivo / Rojo clásico
+    0xFFB91C1CL to 0xFF7F1D1DL, // Rojo carmesí / Granate / Burdeo
+    0xFFFB7185L to 0xFF9F1239L, // Coral / Vino tinto
+    // Oranges & Golds
+    0xFFFF6B00L to 0xFFEA580CL, // Naranja intenso / Naranja quemado
+    0xFFFB923CL to 0xFFC2410CL, // Mandarina / Terracota
+    0xFFFACC15L to 0xFFEAB308L, // Amarillo canario / Amarillo oro
+    0xFFFDE047L to 0xFFCA8A04L, // Amarillo limón / Dorado
+    // Greens
+    0xFF84CC16L to 0xFF4D7C0FL, // Lima neón / Verde oliva
+    0xFF22C55EL to 0xFF16A34AL, // Verde esmeralda / Verde césped
+    0xFF15803DL to 0xFF064E3BL, // Verde bosque / Verde botella
+    0xFF2DD4BFL to 0xFF0F766EL, // Turquesa menta / Verde petróleo
+    // Cyans & Blues
+    0xFF38BDF8L to 0xFF0284C7L, // Celeste clásico / Azul cielo
+    0xFF0EA5E9L to 0xFF0369A1L, // Celeste intenso / Azul océano
+    0xFF3B82F6L to 0xFF1D4ED8L, // Azul brillante / Azul rey
+    0xFF2563EBL to 0xFF1E3A8AL, // Azul eléctrico / Azul marino
+    0xFF172554L to 0xFF0A1642L, // Azul noche / Azul Champions
+    // Purples & Pinks
+    0xFF6366F1L to 0xFF4338CAL, // Índigo / Azul violeta
+    0xFFA855F7L to 0xFF7E22CEL, // Morado / Púrpura real
+    0xFF581C87L to 0xFFEC4899L, // Violeta oscuro / Fucsia
+    0xFFF472B6L to 0xFFDB2777L, // Rosado claro / Magenta
+    // Earth & Cream
+    0xFFFEF3C7L to 0xFFD97706L, // Crema / Ámbar
+    0xFFA16207L to 0xFF713F12L, // Bronce / Café
+)
 
 /**
- * Modern interactive 360-degree HSV Color Wheel picker dialog with draggable thumb,
- * live brightness slider, quick team presets, and live hex readout.
+ * Simple, modern, 1-tap horizontally scrollable circular color picker.
+ * Shows only clean color circles across the full spectrum — tap any circle to apply immediately.
  */
 @Composable
 fun ColorWheelPickerDialog(
@@ -143,152 +94,33 @@ fun ColorWheelPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
 ) {
-    val initialHsv = remember(initialColorArgb) {
-        FloatArray(3).also { AndroidColor.colorToHSV(initialColorArgb.toInt(), it) }
+    val normalizedInitial = remember(initialColorArgb) {
+        (initialColorArgb and 0xFFFFFFFFL) or 0xFF000000L
     }
-    var hue by remember(initialColorArgb) { mutableFloatStateOf(initialHsv[0]) }
-    var saturation by remember(initialColorArgb) { mutableFloatStateOf(initialHsv[1]) }
-    var value by remember(initialColorArgb) { mutableFloatStateOf(initialHsv[2]) }
-
-    val selectedInt = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, value))
-    val selectedLong = (selectedInt.toLong() and 0xFFFFFFFFL) or 0xFF000000L
-    val selectedColor = Color(selectedLong)
-    val hexText = "#%06X".format(selectedInt and 0xFFFFFF)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = ObsidianSurface,
-            border = BorderStroke(1.dp, SlateOutline),
+            border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.85f)),
             modifier = Modifier
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-                .widthIn(min = 320.dp, max = 460.dp),
+                .padding(horizontal = 24.dp)
+                .widthIn(min = 320.dp, max = 500.dp)
+                .testTag("color_picker_dialog"),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.padding(18.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(vertical = 16.dp),
             ) {
-                // Left: Interactive 360-degree HSV Color Wheel
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(176.dp),
-                ) {
-                    Canvas(
-                        modifier = Modifier
-                            .size(176.dp)
-                            .pointerInput(Unit) {
-                                fun updateFromOffset(pos: Offset) {
-                                    val cx = size.width / 2f
-                                    val cy = size.height / 2f
-                                    val radius = (minOf(size.width, size.height) / 2f) - 10f
-                                    val dx = pos.x - cx
-                                    val dy = pos.y - cy
-                                    val dist = hypot(dx, dy).coerceAtMost(radius)
-                                    val angleDeg = ((atan2(dy, dx) * 180.0 / PI).toFloat() + 360f) % 360f
-                                    hue = angleDeg
-                                    saturation = (dist / radius).coerceIn(0f, 1f)
-                                }
-                                detectTapGestures { pos -> updateFromOffset(pos) }
-                            }
-                            .pointerInput(Unit) {
-                                fun updateFromOffset(pos: Offset) {
-                                    val cx = size.width / 2f
-                                    val cy = size.height / 2f
-                                    val radius = (minOf(size.width, size.height) / 2f) - 10f
-                                    val dx = pos.x - cx
-                                    val dy = pos.y - cy
-                                    val dist = hypot(dx, dy).coerceAtMost(radius)
-                                    val angleDeg = ((atan2(dy, dx) * 180.0 / PI).toFloat() + 360f) % 360f
-                                    hue = angleDeg
-                                    saturation = (dist / radius).coerceIn(0f, 1f)
-                                }
-                                detectDragGestures { change, _ ->
-                                    change.consume()
-                                    updateFromOffset(change.position)
-                                }
-                            },
-                    ) {
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val radius = (minOf(size.width, size.height) / 2f) - 10f
-
-                        // 1. Full 360-degree Hue sweep
-                        drawCircle(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color.Red,
-                                    Color.Yellow,
-                                    Color.Green,
-                                    Color.Cyan,
-                                    Color.Blue,
-                                    Color.Magenta,
-                                    Color.Red,
-                                ),
-                                center = center,
-                            ),
-                            radius = radius,
-                            center = center,
-                        )
-
-                        // 2. White radial center gradient for Saturation (0 at center -> 1 at rim)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.White, Color.Transparent),
-                                center = center,
-                                radius = radius,
-                            ),
-                            radius = radius,
-                            center = center,
-                        )
-
-                        // 3. Brightness/Value dark overlay so the wheel reflects current luminance
-                        if (value < 0.99f) {
-                            drawCircle(
-                                color = Color.Black.copy(alpha = (1f - value).coerceIn(0f, 0.92f)),
-                                radius = radius,
-                                center = center,
-                            )
-                        }
-
-                        // Subtle outer ring
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.28f),
-                            radius = radius,
-                            center = center,
-                            style = Stroke(width = 2.dp.toPx()),
-                        )
-
-                        // Draggable thumb marker
-                        val rad = hue * PI / 180.0
-                        val thumbOffset = Offset(
-                            x = center.x + (cos(rad) * saturation * radius).toFloat(),
-                            y = center.y + (sin(rad) * saturation * radius).toFloat(),
-                        )
-                        drawCircle(
-                            color = Color.Black.copy(alpha = 0.55f),
-                            radius = 12.dp.toPx(),
-                            center = thumbOffset,
-                        )
-                        drawCircle(
-                            color = Color.White,
-                            radius = 10.dp.toPx(),
-                            center = thumbOffset,
-                        )
-                        drawCircle(
-                            color = selectedColor,
-                            radius = 7.dp.toPx(),
-                            center = thumbOffset,
-                        )
-                    }
-                }
-
-                // Right: Preview + Brightness Slider + Quick Swatches + Actions
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -296,102 +128,100 @@ fun ColorWheelPickerDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(selectedColor)
-                                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(10.dp)),
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(normalizedInitial))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
                         )
-                        Column {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = hexText,
-                                fontFamily = TelemetryMonoFont,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PitchEmerald,
-                            )
-                        }
-                    }
-
-                    // Brightness / Value slider
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = stringResource(R.string.label_color_brightness),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MutedSlate,
-                        )
-                        val fullBrightColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, saturation, 1f)))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(
-                                    Brush.horizontalGradient(listOf(Color.Black, fullBrightColor)),
-                                ),
-                        )
-                        Slider(
-                            value = value,
-                            onValueChange = { value = it },
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = PitchEmerald,
-                                inactiveTrackColor = SlateOutline,
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(28.dp),
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
                         )
                     }
-
-                    // Quick 1-tap jersey presets
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("close_color_picker_button"),
                     ) {
-                        JerseySwatches.forEach { presetArgb ->
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(presetArgb))
-                                    .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                                    .clickable {
-                                        val hsv = FloatArray(3)
-                                        AndroidColor.colorToHSV(presetArgb.toInt(), hsv)
-                                        hue = hsv[0]
-                                        saturation = hsv[1]
-                                        value = hsv[2]
-                                    },
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = SoftSilver,
+                        )
+                    }
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("color_circle_carousel"),
+                ) {
+                    items(
+                        items = BroadcastColorColumns,
+                        key = { it.first },
+                    ) { (topColorArgb, bottomColorArgb) ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            ColorCircleSwatch(
+                                colorArgb = topColorArgb,
+                                selected = normalizedInitial == topColorArgb,
+                                onClick = { onConfirm(topColorArgb) },
                             )
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            border = BorderStroke(1.dp, SlateOutline),
-                            modifier = Modifier.weight(1f).height(42.dp),
-                        ) {
-                            Text(stringResource(R.string.action_cancel), color = SoftSilver)
-                        }
-                        Button(
-                            onClick = { onConfirm(selectedLong) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PitchEmerald,
-                                contentColor = ObsidianBlack,
-                            ),
-                            modifier = Modifier.weight(1f).height(42.dp),
-                        ) {
-                            Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+                            ColorCircleSwatch(
+                                colorArgb = bottomColorArgb,
+                                selected = normalizedInitial == bottomColorArgb,
+                                onClick = { onConfirm(bottomColorArgb) },
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorCircleSwatch(
+    colorArgb: Long,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val swatchColor = Color(colorArgb)
+    val checkColor = if (swatchColor.luminance() > 0.55f) ObsidianBlack else Color.White
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable { onClick() },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(if (selected) 44.dp else 40.dp)
+                .clip(CircleShape)
+                .background(swatchColor)
+                .border(
+                    width = if (selected) 2.5.dp else 1.2.dp,
+                    color = if (selected) PitchEmerald else Color.White.copy(alpha = 0.28f),
+                    shape = CircleShape,
+                ),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = checkColor,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

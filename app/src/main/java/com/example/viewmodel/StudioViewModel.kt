@@ -726,24 +726,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushOverlayToEncoder()
     }
 
-    fun applySyncedYoutubeCredentials(rtmpUrl: String?, streamKey: String) {
-        val cleanKey = streamKey.trim()
-        if (cleanKey.isBlank()) return
-        val cleanUrl = rtmpUrl?.trim()?.takeIf { it.isNotBlank() }
-        _uiState.update { state ->
-            state.copy(
-                streamSettings = state.streamSettings.copy(
-                    rtmpUrl = cleanUrl ?: state.streamSettings.rtmpUrl,
-                    streamKey = cleanKey,
-                ),
-            )
-        }
-        streamSaveDebounceJob?.cancel()
-        viewModelScope.launch {
-            repository.saveStreamSettings(_uiState.value.streamSettings)
-        }
-    }
-
     fun updateStreamSettings(transform: (StreamSettings) -> StreamSettings) {
         _uiState.update { state -> state.copy(streamSettings = transform(state.streamSettings)) }
         scheduleSaveStreamSettings()

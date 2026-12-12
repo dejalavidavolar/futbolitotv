@@ -20,9 +20,6 @@
     <string name="action_copy">Copiar</string>
     <string name="action_reset_match">Reiniciar partido</string>
     <string name="action_remove_logo">Quitar</string>
-    <string name="action_back">Volver</string>
-    <string name="action_reload">Recargar</string>
-    <string name="action_open_browser">Abrir en navegador</string>
 
     <!-- HUD hints & Eco mode -->
     <string name="hint_tap_for_controls">Toca la pantalla para mostrar controles</string>
@@ -33,7 +30,7 @@
 
     <!-- Setup tabs (4 clean tabs) -->
     <string name="tab_match">Partido</string>
-    <string name="tab_graphics">Gráficos</string>
+    <string name="tab_graphics">Gráficos y audio</string>
     <string name="tab_youtube">YouTube</string>
     <string name="tab_my_team">Mi equipo</string>
 
@@ -48,9 +45,6 @@
     <string name="label_team_colors">Colores</string>
     <string name="label_color_primary">Color 1 (Superior)</string>
     <string name="label_color_secondary">Color 2 (Inferior)</string>
-    <string name="label_color_brightness">Brillo / Intensidad</string>
-    <string name="action_cancel">Cancelar</string>
-    <string name="action_apply">Aplicar</string>
     <string name="label_stadium_name">Estadio / Cancha (cartel de inicio)</string>
     <string name="placeholder_stadium_name">Ej: Estadio Sueños</string>
 
@@ -79,16 +73,7 @@
     <string name="action_stop_audio">Detener audio</string>
     <string name="action_delete_audio">Eliminar audio</string>
 
-    <!-- YouTube WebView Sync, RTMP, Speed Test, Recording & Video Profile settings -->
-    <string name="section_youtube_sync">Cuenta de YouTube</string>
-    <string name="action_connect_youtube_webview">Conectar con YouTube Studio</string>
-    <string name="subtitle_youtube_sync">Inicia sesión en YouTube Studio para capturar tu clave de emisión automáticamente, sin configuraciones técnicas.</string>
-    <string name="youtube_webview_title">YouTube Studio</string>
-    <string name="youtube_webview_subtitle">Entra a Emitir y pulsa Capturar o Copiar clave</string>
-    <string name="action_capture_key">Capturar</string>
-    <string name="youtube_key_detected_title">Clave de YouTube lista</string>
-    <string name="action_sync_now">Sincronizar</string>
-    <string name="badge_youtube_synced">Clave lista</string>
+    <!-- Direct RTMP, Speed Test, Recording & Video Profile settings -->
     <string name="section_rtmp_stream">Transmisión por RTMP</string>
     <string name="label_rtmp_url">Servidor RTMP</string>
     <string name="label_stream_key">Clave de transmisión</string>
